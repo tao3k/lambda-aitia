@@ -670,7 +670,8 @@
    required-obligations invalidated-decisions blocked-effects witnesses unresolved
    strong-components cyclic-components
    temporal-proven? release-authorized? runtime-executed?)
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 (def (node-of-kind? class kind value)
   (and (assurance-record? class value) (eq? (.ref value 'kind) kind)))
