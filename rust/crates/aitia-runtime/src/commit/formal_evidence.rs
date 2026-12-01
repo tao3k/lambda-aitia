@@ -780,6 +780,57 @@ fn capture_quint_countermodel_itf(
     Some((states.len(), vars, digest, raw))
 }
 
+fn extract_quint_declared_vars(source: &str) -> Vec<String> {
+    let mut vars = Vec::new();
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("//") {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("var ") {
+            let ident: String = rest
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            if !ident.is_empty() && !vars.contains(&ident) {
+                vars.push(ident);
+            }
+        }
+    }
+    vars
+}
+
+fn evaluate_quint_shadow_import_coverage(
+    source: &str,
+    itf_vars: &[String],
+    imported_de_modules: &[String],
+) -> (Vec<String>, Vec<String>, bool, Option<String>) {
+    let declared = extract_quint_declared_vars(source);
+    let exercised: Vec<String> = declared
+        .iter()
+        .filter(|v| {
+            itf_vars
+                .iter()
+                .any(|iv| iv == *v || iv.ends_with(&format!("::{v}")))
+        })
+        .cloned()
+        .collect();
+    let shadow_only = !imported_de_modules.is_empty()
+        && !itf_vars.is_empty()
+        && !declared.is_empty()
+        && exercised.is_empty();
+    let warning = if shadow_only {
+        Some(format!(
+            "Shadow-import coverage warning: overlay declares project-specific state {:?} and imports DE library {:?}, but the captured ITF trace only exercised imported variables {:?} (0 overlay-specific variables exercised). Do NOT represent this ITF digest as a project-specific counterexample until the countermodel step mutates overlay-declared state.",
+            declared, imported_de_modules, itf_vars
+        ))
+    } else {
+        None
+    };
+    (declared, exercised, shadow_only, warning)
+}
+
 /// Machine-execute an LLM-authored Quint 0.33 ephemeral overlay strictly inside an isolated
 /// temporary sidecar vault (never touching the upstream Git repo) and enforce MR05 non-vacuous
 /// `@countermodel` verification. When `archive_vault` `(vault_dir, repo_dir)` is supplied,
@@ -1004,6 +1055,18 @@ pub(crate) fn run_ephemeral_quint_overlay(
     } else {
         None
     };
+    let itf_vars: Vec<String> = itf_capture
+        .as_ref()
+        .map_or_else(Vec::new, |(_, v, _, _)| v.clone());
+    let (
+        overlay_declared_vars,
+        overlay_vars_exercised_in_itf,
+        shadow_import_only_counterexample,
+        shadow_import_warning,
+    ) = evaluate_quint_shadow_import_coverage(source, &itf_vars, &imported_de_modules);
+    if let Some(ref warn) = shadow_import_warning {
+        diagnostics.push(warn.clone());
+    }
     let resolver_digest = crate::source_tree::sha256(
         format!("quint-overlay-v1:{model_id}:{source_digest}").as_bytes(),
     );
@@ -1028,7 +1091,11 @@ pub(crate) fn run_ephemeral_quint_overlay(
         "countermodelVerified": cm_verified,
         "itfCounterexampleCaptured": itf_capture.is_some(),
         "itfStepCount": itf_capture.as_ref().map_or(0, |(n, _, _, _)| *n),
-        "itfVars": itf_capture.as_ref().map_or_else(Vec::new, |(_, v, _, _)| v.clone()),
+        "itfVars": itf_vars,
+        "overlayDeclaredVars": overlay_declared_vars,
+        "overlayVarsExercisedInItf": overlay_vars_exercised_in_itf,
+        "shadowImportOnlyCounterexample": shadow_import_only_counterexample,
+        "shadowImportWarning": shadow_import_warning,
         "itfTraceDigest": itf_capture.as_ref().map(|(_, _, d, _)| d.clone()),
         "passed": passed,
         "resolverDigest": resolver_digest,
@@ -1645,5 +1712,37 @@ theorem unboundedCountermodel (n : Nat) : n < n + 1 := Nat.lt_succ_self n
                     .is_some_and(|a| !a.is_empty())
             );
         }
+    }
+
+    #[test]
+    fn shadow_import_coverage_gate_detects_base_only_itf_traces() {
+        let src = r#"
+module sandbox_overlay {
+  import tool_sandbox.* from "./de-library/engineering/defense/tool-sandbox-rpc-boundary/ToolSandboxRpcBoundary"
+  var childAlive: bool
+  var pipeBlocked: bool
+}
+"#;
+        let imported = vec![
+            "engineering/defense/tool-sandbox-rpc-boundary/ToolSandboxRpcBoundary".to_owned(),
+        ];
+
+        // Case 1: ITF only exercised imported base variable `h` -> shadow-import warning fires!
+        let (decl, exercised, shadow_only, warn) =
+            evaluate_quint_shadow_import_coverage(src, &["h".to_owned()], &imported);
+        assert_eq!(decl, vec!["childAlive".to_owned(), "pipeBlocked".to_owned()]);
+        assert!(exercised.is_empty());
+        assert!(shadow_only);
+        assert!(warn.is_some());
+
+        // Case 2: ITF exercised overlay-specific variable -> clean!
+        let (_, exercised2, shadow_only2, warn2) = evaluate_quint_shadow_import_coverage(
+            src,
+            &["h".to_owned(), "sandbox_overlay::childAlive".to_owned()],
+            &imported,
+        );
+        assert_eq!(exercised2, vec!["childAlive".to_owned()]);
+        assert!(!shadow_only2);
+        assert!(warn2.is_none());
     }
 }
