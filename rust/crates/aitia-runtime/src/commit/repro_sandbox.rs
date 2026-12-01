@@ -257,6 +257,73 @@ struct CommandOutcome {
     timed_out: bool,
     output_excerpt: String,
     output_digest: String,
+    sandbox_confinement: &'static str,
+    kernel_network_blocked: bool,
+}
+
+fn resolve_nono_binary() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("AITIA_NONO_BIN") {
+        let s = explicit.to_string_lossy();
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("disabled") {
+            return None;
+        }
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for candidate in [
+        Path::new("/opt/homebrew/bin/nono"),
+        Path::new("/usr/local/bin/nono"),
+        Path::new("/usr/bin/nono"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate.to_path_buf());
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("nono");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn collect_nono_readonly_toolchain_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.exists() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    for fixed in [
+        "/nix/store",
+        "/opt/homebrew",
+        "/usr/local",
+        "/Library/Developer",
+    ] {
+        push_unique(PathBuf::from(fixed));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let home_path = PathBuf::from(home);
+        for sub in [".cargo", ".rustup", "go/pkg", ".elan"] {
+            push_unique(home_path.join(sub));
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.is_absolute() && dir.exists() {
+                push_unique(dir);
+            }
+        }
+    }
+    dirs
 }
 
 fn drain_pipe_bounded<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
@@ -293,12 +360,53 @@ fn run_bounded_sandbox_cmd(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<CommandOutcome> {
-    let mut cmd = Command::new(&argv[0]);
-    cmd.args(&argv[1..])
-        .current_dir(cwd)
+    let require_nono = std::env::var("AITIA_REQUIRE_NONO").as_deref() == Ok("1");
+    let nono_bin = resolve_nono_binary();
+    if require_nono && nono_bin.is_none() {
+        return Err(err(
+            "AITIA_REQUIRE_NONO=1 is set but `nono` kernel sandbox binary was not found",
+        ));
+    }
+
+    let sandbox_tmp = tempfile::Builder::new()
+        .prefix("aitia-nono-tmp-")
+        .tempdir()
+        .map_err(|e| err(format!("failed creating ephemeral sandbox tmpdir: {e}")))?;
+    let gocache_dir = sandbox_tmp.path().join("gocache");
+    let cargo_target_dir = sandbox_tmp.path().join("cargo-target");
+    fs::create_dir_all(&gocache_dir)
+        .map_err(|e| err(format!("failed creating sandbox gocache: {e}")))?;
+    fs::create_dir_all(&cargo_target_dir)
+        .map_err(|e| err(format!("failed creating sandbox cargo-target: {e}")))?;
+
+    let (mut cmd, sandbox_confinement, kernel_network_blocked) = if let Some(ref nono) = nono_bin {
+        let mut c = Command::new(nono);
+        c.arg("run")
+            .arg("--silent")
+            .arg("--allow-cwd")
+            .arg("--block-net")
+            .arg("--allow")
+            .arg(cwd)
+            .arg("--allow")
+            .arg(sandbox_tmp.path());
+        for ro_dir in collect_nono_readonly_toolchain_dirs() {
+            c.arg("--read").arg(ro_dir);
+        }
+        c.arg("--").arg(&argv[0]).args(&argv[1..]);
+        (c, "nono-kernel-block-net", true)
+    } else {
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..]);
+        (c, "process-group-only", false)
+    };
+
+    cmd.current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .env("TMPDIR", sandbox_tmp.path())
+        .env("GOCACHE", &gocache_dir)
+        .env("CARGO_TARGET_DIR", &cargo_target_dir)
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
@@ -306,8 +414,8 @@ fn run_bounded_sandbox_cmd(
         .env_remove("GIT_INDEX_FILE");
     #[cfg(unix)]
     {
-        // Isolate the runner and all descendants in a dedicated process group
-        // so timeout/error termination reaps the entire process tree.
+        // Isolate the runner (and nono wrapper) plus all descendants in a dedicated
+        // process group so timeout/error termination reaps the entire process tree.
         cmd.process_group(0);
     }
 
@@ -373,6 +481,8 @@ fn run_bounded_sandbox_cmd(
         timed_out,
         output_excerpt: excerpt,
         output_digest,
+        sandbox_confinement,
+        kernel_network_blocked,
     })
 }
 
@@ -658,6 +768,8 @@ pub(crate) fn run_repro_witness_sandbox(
         "reproCommand": repro_cmd_display,
         "baseCommit": vcs.base_commit,
         "headCommit": vcs.head_commit,
+        "sandboxConfinement": patch_run.sandbox_confinement,
+        "kernelNetworkBlocked": base_run.kernel_network_blocked && patch_run.kernel_network_blocked,
         "machineExecuted": true,
         "g2AuditorEngine": "scheme-native-aitia-g2",
         "baseExitCode": base_run.exit_code,
@@ -864,6 +976,8 @@ pub(crate) fn run_trace_conformance_sandbox(
         "targetLang": target_lang,
         "traceCommand": cmd_display,
         "baseCommit": vcs.base_commit,
+        "sandboxConfinement": run.sandbox_confinement,
+        "kernelNetworkBlocked": run.kernel_network_blocked,
         "machineExecuted": true,
         "probeExitCode": run.exit_code,
         "probeTimedOut": run.timed_out,
@@ -976,5 +1090,42 @@ test result: ok
             "descendant holding stdout open must be killed with process group (elapsed={:?})",
             started.elapsed()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn nono_kernel_sandbox_confines_secrets_when_nono_is_installed() {
+        let Some(_) = resolve_nono_binary() else {
+            return;
+        };
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // Inside nono, running in the ephemeral worktree succeeds and reports kernel confinement.
+        let ok_argv = vec!["echo".to_owned(), "nono-ok".to_owned()];
+        let ok_res = run_bounded_sandbox_cmd(&ok_argv, dir.path(), Duration::from_secs(5))
+            .expect("echo inside nono");
+        assert_eq!(ok_res.sandbox_confinement, "nono-kernel-block-net");
+        assert!(ok_res.kernel_network_blocked);
+        assert_eq!(ok_res.exit_code, Some(0));
+        assert!(ok_res.output_excerpt.contains("nono-ok"));
+
+        // Attempting to list $HOME/.ssh MUST be blocked at the OS kernel layer.
+        if let Ok(home) = std::env::var("HOME") {
+            let ssh_dir = PathBuf::from(home).join(".ssh");
+            if ssh_dir.is_dir() {
+                let probe_argv = vec![
+                    "ls".to_owned(),
+                    ssh_dir.to_string_lossy().into_owned(),
+                ];
+                let denied =
+                    run_bounded_sandbox_cmd(&probe_argv, dir.path(), Duration::from_secs(5))
+                        .expect("ls ~/.ssh under nono");
+                assert_ne!(
+                    denied.exit_code,
+                    Some(0),
+                    "nono kernel sandbox MUST deny reading ~/.ssh"
+                );
+            }
+        }
     }
 }
