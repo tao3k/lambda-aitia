@@ -520,4 +520,52 @@
         (check-equal? (.get dp-dis enabled-modules) '("defense-profiles"))
         (check-equal? (.get (.get r-disabled shared-prefix) total-diff-findings) 0)
         (check-equal? (.get r-enabled action-authorized?) #f)
-        (check-equal? (.get r-disabled action-authorized?) #f)))))
+        (check-equal? (.get r-disabled action-authorized?) #f)))
+
+    (test-case "Dynamic verificationDag triggers DE ASCENT MR01-MR08 + AR01-AR05 and FunFlow waves"
+      (let* ((good-dag
+              `((subject . "marlin-mygo/runtime-async")
+                (deModules . ("fenced-coalescing-mailbox"))
+                (nodes . (((step . "quint-fence")
+                           (obligation . "ob-fence")
+                           (method . "de-quint")
+                           (claimKind . "bounded-interleaving")
+                           (deLibraryRef . "engineering.concurrency.fenced-coalescing-mailbox")
+                           (produces . ("itf-trace"))
+                           (countermodels . ("stale-overwrite")))
+                          ((step . "go-repro")
+                           (obligation . "ob-repro")
+                           (method . "de-native-oracle")
+                           (claimKind . "empirical-mbt-replay")
+                           (consumes . ("itf-trace")))))
+                (edges . (("quint-fence" "go-repro")))))
+             (r-good
+              (gitops-review-flow-step
+                (.o repo: "."
+                    target-repo: "marlin-mygo"
+                    base-ref: "HEAD"
+                    context-digest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+                    changed-paths: '("runtime/async/fenced_lane.go")
+                    verification-dag: good-dag)))
+             (ev-good (.get r-good dynamic-dag-evaluation))
+             (bad-dag
+              `((subject . "marlin-mygo/runtime-async")
+                (nodes . (((step . "llm-fake")
+                           (obligation . "ob-fake")
+                           (method . "llm-judge")
+                           (claimKind . "bounded-interleaving"))))))
+             (r-bad
+              (gitops-review-flow-step
+                (.o repo: "."
+                    target-repo: "marlin-mygo"
+                    base-ref: "HEAD"
+                    context-digest: "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+                    changed-paths: '("runtime/async/fenced_lane.go")
+                    verification-dag: bad-dag)))
+             (ev-bad (.get r-bad dynamic-dag-evaluation)))
+        (check-equal? (.get ev-good admitted?) #t)
+        (check-equal? (length (.get ev-good funflow-waves)) 2)
+        (check-equal? (.get ev-good action-authorized?) #f)
+        (check-equal? (.get ev-bad admitted?) #f)
+        (check-equal? (.get r-bad choice-accepted?) #f)
+        (check (and (member "dynamic-verification-dag-refused" (.get r-bad blockers)) #t) => #t)))))

@@ -429,6 +429,44 @@ pub(crate) fn run_review_flow_step_json(
         }
     }
 
+    // Machine-execute optional bidirectional Model<->Code runtime trace conformance specs
+    // strictly inside isolated detached Git worktrees (zero mutation to target repo).
+    let trace_specs: Vec<Value> = match req.get("traceConformanceSpecs") {
+        Some(Value::Array(arr)) => arr.clone(),
+        Some(Value::String(raw)) if !raw.trim().is_empty() => {
+            serde_json::from_str::<Vec<Value>>(raw)
+                .map_err(|e| err(format!("Invalid traceConformanceSpecs JSON array: {e}")))?
+        }
+        _ => Vec::new(),
+    };
+    let live_overlay_vars: Vec<String> = overlay_exec
+        .as_ref()
+        .and_then(|e| e.get("itfVars"))
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut trace_conformance_executions: Vec<Value> = Vec::with_capacity(trace_specs.len());
+    for mut spec in trace_specs {
+        if let Some(obj) = spec.as_object_mut() {
+            obj.insert("repo".to_owned(), json!(repo_hint));
+            obj.insert("baseRef".to_owned(), json!(base_ref));
+            obj.insert("contextDigest".to_owned(), json!(context_digest));
+            if !obj.contains_key("modelId")
+                && let Some(ref m) = live_model_id
+            {
+                obj.insert("modelId".to_owned(), json!(m));
+            }
+        }
+        let receipt =
+            super::repro_sandbox::run_trace_conformance_sandbox(&spec, &live_overlay_vars)?;
+        trace_conformance_executions.push(receipt);
+    }
+
     let req_str = serde_json::to_string(&Value::Object(payload))?;
     let raw_response = match session_opt {
         Some(session) => session
@@ -455,6 +493,12 @@ pub(crate) fn run_review_flow_step_json(
             obj.insert(
                 "reproSandboxExecutions".to_owned(),
                 json!(repro_sandbox_executions),
+            );
+        }
+        if !trace_conformance_executions.is_empty() {
+            obj.insert(
+                "traceConformanceExecutions".to_owned(),
+                json!(trace_conformance_executions),
             );
         }
         obj.insert("actionAuthorized".to_owned(), json!(false));

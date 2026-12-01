@@ -820,6 +820,11 @@
                    changed-paths: changed-paths
                    open-edb-signals: (opt-slot input 'open-edb-signals '())))
          (yuanxu-valid? (.get de-proj yuanxu-valid?))
+         (raw-verification-dag (opt-slot input 'verification-dag #f))
+         (dyn-dag-eval
+          (and raw-verification-dag
+               ((.get DeVerificationMonitoring evaluate-dynamic-dag) raw-verification-dag)))
+         (dyn-dag-admitted? (or (not dyn-dag-eval) (.get dyn-dag-eval admitted?)))
          (merged-rule-packs
           (append (.get de-proj feature-rule-packs)
                   (opt-slot input 'rule-packs '())
@@ -875,13 +880,13 @@
          (choice-sol
           (solve-review-finite-choice
            ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved?
-           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?))))
+           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?) (not dyn-dag-admitted?))))
          (tc (.get diff-res temporal-causality))
          (competing-hyps (.get tc competing-hypotheses))
-         (epistemic-status (if (and plan-valid? yuanxu-valid?)
+         (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted?)
                              (.get ascent-res epistemic-status)
                              "Refuted"))
-         (admissible? (and plan-valid? yuanxu-valid? (.get ascent-res admissible?)))
+         (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted? (.get ascent-res admissible?)))
          (staged-clean? (= (.get diff-res staged-findings-count) 0))
          (world-count (.get choice-sol world-count))
          (unique-fenced-world?
@@ -912,6 +917,10 @@
            ((not yuanxu-valid?)
             (.o (rejected-choice := (or requested-choice "discover"))
                 (message := (or (.get de-proj yuanxu-error) "Invalid Yuanxu `(yuanxu! ...)` declaration"))
+                (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices))))
+           ((not dyn-dag-admitted?)
+            (.o (rejected-choice := (or requested-choice "validate-plan"))
+                (message := "Dynamic verification DAG rejected by DE ASCENT MR01-MR08 / AR01-AR05 (inspect dynamicDagEvaluation.mrFindings and arFindings)")
                 (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices))))
            ((not plan-valid?)
             (.o (rejected-choice := (or requested-choice "validate-plan"))
@@ -951,15 +960,17 @@
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
-                 (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b))))
+                 (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b)))
+                 (b (if dyn-dag-admitted? b (cons "dynamic-verification-dag-refused" b))))
             b)))
     (.o (:: @ FunflowReviewFrontier.)
-        (choice-accepted? := (and choice-valid? yuanxu-valid?))
+        (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
         (de-monitoring-projection := de-proj)
+        (dynamic-dag-evaluation := dyn-dag-eval)
         (epistemic-status := epistemic-status)
         (world-count := world-count)
         (admissible? := (and choice-valid? admissible?))

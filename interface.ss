@@ -20,7 +20,12 @@
                  DeModuleMonitoringCatalog
                  lookup-de-monitoring-spec
                  project-yuanxu-init-intent
-                 project-de-monitoring-from-yuanxu-intent))
+                 project-de-monitoring-from-yuanxu-intent)
+        (only-in :deterministic-engineering/library/verification-flow/dynamic-dag
+                 DeFormalLibraryCatalog
+                 lookup-de-formal-library-entry
+                 project-formal-library-catalog-for-modules
+                 evaluate-dynamic-verification-dag))
 
 (export DeDefaultConfig
         DeConfigInterface
@@ -38,4 +43,8 @@
   (.o catalog: DeModuleMonitoringCatalog
       lookup-spec: lookup-de-monitoring-spec
       project-yuanxu-intent: project-yuanxu-init-intent
-      project-monitoring: project-de-monitoring-from-yuanxu-intent))
+      project-monitoring: project-de-monitoring-from-yuanxu-intent
+      formal-library-catalog: DeFormalLibraryCatalog
+      lookup-formal-library: lookup-de-formal-library-entry
+      project-formal-library: project-formal-library-catalog-for-modules
+      evaluate-dynamic-dag: evaluate-dynamic-verification-dag))

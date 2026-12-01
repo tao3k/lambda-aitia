@@ -818,6 +818,8 @@
                       (leanOverlaySource (hash (type "string") (description "Optional standalone Lean 4 `.lean` ephemeral overlay source containing `-- @countermodel`, >=2 theorems incl. at least one `*Countermodel*` negative-control theorem, zero `sorry`/`axiom`; kernel-verified live by `lean` inside an isolated sidecar vault")))
                       (vaultDir (hash (type "string") (description "Optional external sidecar vault directory (MUST live strictly outside target repo) where verified Quint/Lean overlays and receipts are archived")))
                       (openEdbSummary (hash (type "string") (description "Optional JSON or comma-separated ASP semantic-open-edb.v1 concurrency/structural signal summary from Marlin (e.g. toctou-check-mutate, holds-lock-across-await, unsync-shared-mutation, state-reentry, unbounded-channel)")))
+                      (verificationDag (hash (type "string") (description "Optional JSON object (or JSON string) encoding a dynamic declarative Verification DAG IR (`{subject, deModules, factors, aiControls, roleBindings, nodes:[{step, obligation, method, claimKind, deLibraryRef, produces, consumes, countermodels}], edges:[[from,to]]}`) adjudicated through DE ASCENT MR01-MR08 + AR01-AR05 and compiled into FunFlow parallel frontier waves (zero eval). Allowed (method -> claimKind): de-quint -> bounded-interleaving|fault-race|guard-countermodel|mbt-trace; de-lean-poo -> unbounded-invariant|algebraic-bound|contract-refinement|proof-transport; de-source-contract -> source-memory-ub|drop-unwind-safety|api-ban-lint; de-native-oracle -> empirical-mbt-replay|os-sigkill-oracle|zero-leak-assertion.")))
+                      (traceConformanceSpecs (hash (type "string") (description "Optional JSON array of bidirectional Model<->Code runtime trace conformance specs executed strictly inside an isolated detached Git worktree (zero mutation to target repo): [{traceId, modelId, targetLang, traceCommand, traceProbePath, traceProbeSource, requiredStateKeys, minTraceSteps}]. Probe emits `@TRACE {json}` NDJSON events validated against the Quint overlay's state variables and ITF trace.")))
                       (reproWitnesses (hash (type "string") (description "Optional JSON array of machine-executed repro witness receipts evaluated by Aitia ASCENT")))
                       (reproWitnessSpecs (hash (type "string") (description "Optional JSON array of live repro witness specs executed by Aitia inside isolated detached Git worktrees + native Scheme G2 audit (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted argv e.g. [\"cargo\",\"test\",\"--test\",\"repro_bug\"] or [\"go\",\"test\",\"-run\",\"TestRepro\",\"./...\"]), reproTestPath (safe relative path e.g. \"tests/repro_bug.rs\"), reproTestSource (standalone repro test file injected into Base & Patch worktrees), and candidate fix via patchPath+patchSource (preferred full fixed file for isolated Patch worktree) or patchDiff (unified diff)}")))))
                (additionalProperties #t)))))
@@ -886,6 +888,48 @@
         '()))
      (else '()))))
 
+(def (formal-library-entry->json e)
+  (hash (modelId (.get e model-id))
+        (domainModule (.get e domain-module))
+        (quintModule (.get e quint-module))
+        (quintImportPath (.get e quint-import-path))
+        (leanModule (.get e lean-module))
+        (invariants (list->vector (.get e invariants)))
+        (summary (.get e summary))))
+
+(def (dynamic-dag-evaluation->json de)
+  (hash (schema (.get de schema))
+        (subject (.get de subject))
+        (admitted (.get de admitted?))
+        (mrAdmitted (.get de mr-admitted?))
+        (arAdmitted (.get de ar-admitted?))
+        (actionAuthorized (.get de action-authorized?))
+        (schemaErrors (list->vector (.get de schema-errors)))
+        (mrFindings (list->vector (map list->vector (.get de mr-findings))))
+        (mrOpenPremises (list->vector (map list->vector (.get de mr-open-premises))))
+        (arFindings (list->vector (map list->vector (.get de ar-findings))))
+        (funflowWaves (list->vector (map list->vector (.get de funflow-waves))))
+        (deModules (list->vector (.get de de-modules)))
+        (stepLibraryRefs (list->vector (.get de step-library-refs)))
+        (resolvedLibraryEntries
+         (list->vector (map formal-library-entry->json (.get de resolved-library-entries))))
+        (stepCount (.get de step-count))))
+
+(def (extract-verification-dag input)
+  (let ((raw (hash-get input "verificationDag")))
+    (cond
+     ((not raw) #f)
+     ((hash-table? raw) raw)
+     ((string? raw)
+      (if (> (string-length raw) 0)
+        (let ((first-ch (string-ref raw 0)))
+          (if (char=? first-ch #\{)
+            (let ((parsed (read-aitia-json raw)))
+              (and (hash-table? parsed) parsed))
+            #f))
+        #f))
+     (else #f))))
+
 (def (de-monitoring-projection->json dp)
   (let ((obj (hash (schema (.get dp schema))
                    (owner (symbol->string (.get dp owner)))
@@ -899,6 +943,8 @@
                    (activeProfiles (list->vector (.get dp active-profiles)))
                    (activeTags (list->vector (.get dp active-tags)))
                    (requiredAspLenses (list->vector (.get dp required-asp-lenses)))
+                   (formalLibraryEntries
+                    (list->vector (map formal-library-entry->json (.get dp formal-library-entries))))
                    (adversarialObligations (list->vector (.get dp adversarial-obligations)))
                    (windows
                     (list->vector
@@ -954,6 +1000,7 @@
                                       (optional-json-list input "formalModels"))
                   repro-witnesses: (extract-repro-witnesses input ctx-digest)
                   open-edb-signals: (extract-open-edb-signals input)
+                  verification-dag: (extract-verification-dag input)
                   yuanxu-init-sexp: (hash-get input "yuanxuInitSexp")
                   yuanxu-init-source: (or (hash-get input "yuanxuInitSource") "init.ss")
                   pending-oracles: (optional-json-list input "pendingOracles")
@@ -969,6 +1016,7 @@
              (qnt-t (.get res quint-overlay-template))
              (lean-t (.get res lean-overlay-template))
              (de-proj (.get res de-monitoring-projection))
+             (dyn-dag (.get res dynamic-dag-evaluation))
              (emit-kit? (.get res emit-teaching-kit?))
              (out
               (hash (schema (.get res schema))
@@ -1025,6 +1073,8 @@
           (hash-put! out 'dslGrammar (list->vector dsl-g)))
         (when de-proj
           (hash-put! out 'deMonitoringProjection (de-monitoring-projection->json de-proj)))
+        (when dyn-dag
+          (hash-put! out 'dynamicDagEvaluation (dynamic-dag-evaluation->json dyn-dag)))
         (when sexp-t
           (hash-put! out 'sexpPlanTemplate sexp-t))
         (when qnt-t

@@ -24,15 +24,18 @@ use super::{Result, err};
 use crate::AitiaSession;
 use serde_json::{Value, json};
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 pub(crate) const REPRO_WITNESS_RECEIPT_SCHEMA: &str = "lambda-aitia.repro-witness-receipt.v1";
 const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
 const MAX_REPRO_OUTPUT_BYTES: usize = 8 * 1024;
+const MAX_SANDBOX_STREAM_CAPTURE_BYTES: usize = 256 * 1024;
 const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 30;
 const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
 
@@ -207,10 +210,13 @@ pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>,
         }
     }
 
-    let bin = Path::new(&argv[0])
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| err("reproCommand binary name invalid"))?;
+    let raw_bin = argv[0].as_str();
+    if raw_bin.contains('/') || raw_bin.contains('\\') || raw_bin.contains("..") {
+        return Err(err(format!(
+            "Refused caller-supplied path `{raw_bin}` in reproCommand: only bare allowlisted runner names resolved from trusted PATH are permitted"
+        )));
+    }
+    let bin = raw_bin;
     let sub = argv.get(1).map(String::as_str);
 
     let admitted = match bin {
@@ -253,6 +259,35 @@ struct CommandOutcome {
     output_digest: String,
 }
 
+fn drain_pipe_bounded<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if captured.len() < cap {
+                    let take = n.min(cap - captured.len());
+                    captured.extend_from_slice(&buf[..take]);
+                }
+            }
+        }
+    }
+    captured
+}
+
+fn kill_sandbox_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        if let Ok(raw_pid) = i32::try_from(child.id())
+            && let Some(pgid) = rustix::process::Pid::from_raw(raw_pid)
+        {
+            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
+
 fn run_bounded_sandbox_cmd(
     argv: &[String],
     cwd: &Path,
@@ -269,41 +304,72 @@ fn run_bounded_sandbox_cmd(
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    #[cfg(unix)]
+    {
+        // Isolate the runner and all descendants in a dedicated process group
+        // so timeout/error termination reaps the entire process tree.
+        cmd.process_group(0);
+    }
 
     let mut child = cmd
         .spawn()
         .map_err(|e| err(format!("failed to spawn repro runner `{}`: {e}", argv[0])))?;
+
+    let stdout_handle = child.stdout.take().map(|pipe| {
+        std::thread::spawn(move || drain_pipe_bounded(pipe, MAX_SANDBOX_STREAM_CAPTURE_BYTES))
+    });
+    let stderr_handle = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || drain_pipe_bounded(pipe, MAX_SANDBOX_STREAM_CAPTURE_BYTES))
+    });
+
     let start = Instant::now();
     let mut timed_out = false;
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(st)) => break st,
             Ok(None) => {
                 if start.elapsed() >= timeout {
                     timed_out = true;
-                    let _ = child.kill();
-                    break;
+                    kill_sandbox_process_tree(&mut child);
+                    break child
+                        .wait()
+                        .map_err(|e| err(format!("failed reaping timed-out repro runner: {e}")))?;
                 }
                 std::thread::sleep(Duration::from_millis(25));
             }
             Err(e) => {
-                let _ = child.kill();
+                kill_sandbox_process_tree(&mut child);
+                let _ = child.wait();
                 return Err(err(format!("failed waiting on repro runner: {e}")));
             }
         }
+    };
+
+    // Ensure no orphaned descendants keep pipe FDs open after direct child exit.
+    if timed_out {
+        kill_sandbox_process_tree(&mut child);
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| err(format!("failed collecting repro runner output: {e}")))?;
-    let mut combined = output.stdout;
-    combined.extend_from_slice(&output.stderr);
+    let mut combined = match stdout_handle {
+        Some(handle) => handle
+            .join()
+            .map_err(|_| err("sandbox stdout reader thread panicked"))?,
+        None => Vec::new(),
+    };
+    let stderr_bytes = match stderr_handle {
+        Some(handle) => handle
+            .join()
+            .map_err(|_| err("sandbox stderr reader thread panicked"))?,
+        None => Vec::new(),
+    };
+    combined.extend_from_slice(&stderr_bytes);
+
     let output_digest = crate::source_tree::sha256(&combined);
     let excerpt: String = String::from_utf8_lossy(&combined)
         .chars()
         .take(MAX_REPRO_OUTPUT_BYTES)
         .collect();
     Ok(CommandOutcome {
-        exit_code: output.status.code(),
+        exit_code: status.code(),
         timed_out,
         output_excerpt: excerpt,
         output_digest,
@@ -641,6 +707,179 @@ pub fn run_repro_witness_sandbox_json(req: &Value) -> Result<Value> {
     run_repro_witness_sandbox(req, None)
 }
 
+pub(crate) const TRACE_CONFORMANCE_RECEIPT_SCHEMA: &str =
+    "lambda-aitia.trace-conformance-receipt.v1";
+
+/// Parses `@TRACE {json}` NDJSON lines emitted by an isolated runtime trace probe
+/// and validates state-variable conformance against `required_keys` and optional
+/// Quint overlay ITF state variables (`overlay_vars`). Pure & deterministic.
+pub(crate) fn evaluate_runtime_ndjson_trace(
+    output: &str,
+    required_keys: &[String],
+    overlay_vars: &[String],
+    min_steps: usize,
+) -> (usize, Vec<String>, Vec<String>, Vec<String>, String, bool) {
+    let mut events: Vec<serde_json::Map<String, Value>> = Vec::new();
+    let mut observed_keys = std::collections::BTreeSet::new();
+    let mut canonical_lines = Vec::new();
+    for line in output.lines() {
+        if let Some((_, raw_json)) = line.split_once("@TRACE ") {
+            let trimmed = raw_json.trim();
+            if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(trimmed) {
+                for k in map.keys() {
+                    observed_keys.insert(k.clone());
+                }
+                if let Ok(canon) = serde_json::to_string(&Value::Object(map.clone())) {
+                    canonical_lines.push(canon);
+                }
+                events.push(map);
+            }
+        }
+    }
+    let missing_required: Vec<String> = required_keys
+        .iter()
+        .filter(|k| !observed_keys.contains(*k))
+        .cloned()
+        .collect();
+    let covered_overlay_vars: Vec<String> = overlay_vars
+        .iter()
+        .filter(|v| observed_keys.contains(*v))
+        .cloned()
+        .collect();
+    let trace_digest = crate::source_tree::sha256(canonical_lines.join("\n").as_bytes());
+    let conformance_ok = events.len() >= min_steps && missing_required.is_empty();
+    (
+        events.len(),
+        observed_keys.into_iter().collect(),
+        missing_required,
+        covered_overlay_vars,
+        trace_digest,
+        conformance_ok,
+    )
+}
+
+/// Executes an ephemeral runtime trace probe strictly inside an isolated detached
+/// Git worktree (never mutating the target repo), captures `@TRACE {json}` NDJSON
+/// state transitions, and checks bidirectional Model<->Code state conformance
+/// (absorbing & surpassing Specula's trace validation under read-only Cedar).
+pub(crate) fn run_trace_conformance_sandbox(
+    req: &Value,
+    overlay_vars: &[String],
+) -> Result<Value> {
+    let repo_str = req["repo"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| err("TraceConformance requires `repo` path"))?;
+    let repo_dir = Path::new(repo_str);
+    let base_ref = req["baseRef"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("HEAD");
+    let trace_id = validate_safe_identifier(
+        req["traceId"]
+            .as_str()
+            .ok_or_else(|| err("TraceConformance requires `traceId`"))?,
+        "traceId",
+    )?;
+    let model_id = validate_safe_identifier(
+        req["modelId"]
+            .as_str()
+            .ok_or_else(|| err("TraceConformance requires `modelId`"))?,
+        "modelId",
+    )?;
+    let target_lang = req["targetLang"]
+        .as_str()
+        .filter(|l| matches!(*l, "rust" | "go" | "scheme" | "ts" | "c" | "cpp" | "python"))
+        .ok_or_else(|| err("TraceConformance requires valid `targetLang`"))?;
+    let context_digest = req["contextDigest"].as_str().unwrap_or("");
+    let timeout_secs = req["timeoutSecs"]
+        .as_u64()
+        .unwrap_or(DEFAULT_REPRO_TIMEOUT_SECS)
+        .clamp(5, MAX_REPRO_TIMEOUT_SECS);
+    let min_steps = req["minTraceSteps"]
+        .as_u64()
+        .unwrap_or(2)
+        .clamp(1, 1000) as usize;
+    let required_keys: Vec<String> = req
+        .get("requiredStateKeys")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    // Reuse allowlisted command validation by mapping `traceCommand` -> `reproCommand`.
+    let mut cmd_wrapper = serde_json::Map::new();
+    if let Some(tc) = req.get("traceCommand") {
+        cmd_wrapper.insert("reproCommand".to_owned(), tc.clone());
+    }
+    let (argv, cmd_display) = parse_allowlisted_repro_argv(&Value::Object(cmd_wrapper))?;
+
+    let vcs = aitia_jj::observe_vcs_sidecar_state(repo_dir, base_ref)
+        .map_err(|e| err(format!("TraceConformance VCS observation failed: {e}")))?;
+    let trace_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.base_commit, "trace")?;
+
+    if let Some(probe_path_raw) = req
+        .get("traceProbePath")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let probe_rel = validate_safe_rel_path(probe_path_raw)?;
+        let probe_src = req
+            .get("traceProbeSource")
+            .and_then(Value::as_str)
+            .ok_or_else(|| err("TraceConformance with `traceProbePath` requires `traceProbeSource`"))?;
+        if probe_src.len() > MAX_REPRO_TEST_BYTES {
+            return Err(err("`traceProbeSource` exceeds 128 KiB limit"));
+        }
+        inject_repro_test_file(trace_wt.path(), &probe_rel, probe_src)?;
+    }
+
+    let run = run_bounded_sandbox_cmd(&argv, trace_wt.path(), Duration::from_secs(timeout_secs))?;
+    let probe_passed = run.exit_code == Some(0) && !run.timed_out;
+    let (
+        event_count,
+        observed_keys,
+        missing_required,
+        covered_overlay_vars,
+        trace_digest,
+        schema_conforms,
+    ) = evaluate_runtime_ndjson_trace(
+        &run.output_excerpt,
+        &required_keys,
+        overlay_vars,
+        min_steps,
+    );
+    let conformance_verified = probe_passed && schema_conforms;
+
+    Ok(json!({
+        "schema": TRACE_CONFORMANCE_RECEIPT_SCHEMA,
+        "traceId": trace_id,
+        "modelId": model_id,
+        "contextDigest": context_digest,
+        "targetLang": target_lang,
+        "traceCommand": cmd_display,
+        "baseCommit": vcs.base_commit,
+        "machineExecuted": true,
+        "probeExitCode": run.exit_code,
+        "probeTimedOut": run.timed_out,
+        "probePassed": probe_passed,
+        "traceEventCount": event_count,
+        "minTraceSteps": min_steps,
+        "observedStateKeys": observed_keys,
+        "missingRequiredKeys": missing_required,
+        "overlayVarCoverage": covered_overlay_vars,
+        "traceDigest": trace_digest,
+        "conformanceVerified": conformance_verified,
+        "outputExcerpt": run.output_excerpt,
+        "actionAuthorized": false,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -662,6 +901,9 @@ mod tests {
             json!({"reproCommand": "cargo run --bin hack"}),
             json!({"reproCommand": ["gxi", "-e", "(exit 1)"]}),
             json!({"reproCommand": "python3 -c 'import os'"}),
+            json!({"reproCommand": ["/tmp/evil/cargo", "test"]}),
+            json!({"reproCommand": ["./go", "test", "./..."]}),
+            json!({"reproCommand": ["../pytest"]}),
         ] {
             assert!(
                 parse_allowlisted_repro_argv(&bad).is_err(),
@@ -673,5 +915,66 @@ mod tests {
         assert!(validate_safe_rel_path("/etc/passwd").is_err());
         assert!(validate_safe_rel_path(".git/hooks/pre-commit").is_err());
         assert!(validate_safe_rel_path("tests/repro_test.ss").is_ok());
+    }
+
+    #[test]
+    fn runtime_ndjson_trace_conformance_validates_state_keys_and_rejects_gaps() {
+        let log = "\
+running 1 test
+@TRACE {\"activeEpoch\": 1, \"appliedEpoch\": 0, \"errCount\": 0}
+@TRACE {\"activeEpoch\": 2, \"appliedEpoch\": 1, \"errCount\": 1}
+test result: ok
+";
+        let req = vec!["activeEpoch".to_owned(), "errCount".to_owned()];
+        let ov_vars = vec!["activeEpoch".to_owned(), "appliedEpoch".to_owned()];
+        let (cnt, obs, missing, covered, digest, ok) =
+            evaluate_runtime_ndjson_trace(log, &req, &ov_vars, 2);
+        assert!(ok);
+        assert_eq!(cnt, 2);
+        assert!(missing.is_empty());
+        assert_eq!(obs.len(), 3);
+        assert_eq!(covered.len(), 2);
+        assert!(digest.starts_with("sha256:"));
+
+        let req_missing = vec!["nonExistentStateVar".to_owned()];
+        let (_, _, missing2, _, _, ok2) =
+            evaluate_runtime_ndjson_trace(log, &req_missing, &ov_vars, 2);
+        assert!(!ok2);
+        assert_eq!(missing2, vec!["nonExistentStateVar".to_owned()]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bounded_sandbox_cmd_drains_large_output_and_kills_descendant_tree_on_timeout() {
+        let dir = tempfile::tempdir().expect("tempdir");
+
+        // 1. Verbose output (>512 KiB) MUST NOT deadlock pipe buffers and MUST stay bounded.
+        let verbose_argv = vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            "dd if=/dev/zero bs=1024 count=600 2>/dev/null | tr '\\0' 'A'".to_owned(),
+        ];
+        let verbose =
+            run_bounded_sandbox_cmd(&verbose_argv, dir.path(), Duration::from_secs(5))
+                .expect("verbose command should complete without pipe deadlock");
+        assert!(!verbose.timed_out);
+        assert_eq!(verbose.exit_code, Some(0));
+        assert_eq!(verbose.output_excerpt.len(), MAX_REPRO_OUTPUT_BYTES);
+
+        // 2. Timeout MUST kill both parent and descendant holding stdout open promptly.
+        let started = Instant::now();
+        let tree_argv = vec![
+            "sh".to_owned(),
+            "-c".to_owned(),
+            "(sleep 30) & wait".to_owned(),
+        ];
+        let timed = run_bounded_sandbox_cmd(&tree_argv, dir.path(), Duration::from_millis(250))
+            .expect("timed-out process tree should return cleanly");
+        assert!(timed.timed_out);
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "descendant holding stdout open must be killed with process group (elapsed={:?})",
+            started.elapsed()
+        );
     }
 }

@@ -427,12 +427,13 @@ fn resolve_quint_binary() -> Option<PathBuf> {
     None
 }
 
-fn run_bounded_quint_cmd(
-    quint_bin: &Path,
+fn run_bounded_tool_cmd(
+    bin: &Path,
     args: &[&str],
     workdir: &Path,
+    extra_env: &[(&str, &str)],
 ) -> std::io::Result<(bool, String)> {
-    let mut cmd = Command::new(quint_bin);
+    let mut cmd = Command::new(bin);
     cmd.args(args)
         .current_dir(workdir)
         .stdin(Stdio::null())
@@ -442,6 +443,9 @@ fn run_bounded_quint_cmd(
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
     let mut child = cmd.spawn()?;
     let deadline = Instant::now() + Duration::from_secs(QUINT_TIMEOUT_SECS);
     loop {
@@ -461,11 +465,206 @@ fn run_bounded_quint_cmd(
             let _ = child.wait();
             return Ok((
                 false,
-                format!("quint timed out after {QUINT_TIMEOUT_SECS}s"),
+                format!("formal verifier timed out after {QUINT_TIMEOUT_SECS}s"),
             ));
         }
         std::thread::sleep(Duration::from_millis(25));
     }
+}
+
+fn run_bounded_quint_cmd(
+    quint_bin: &Path,
+    args: &[&str],
+    workdir: &Path,
+) -> std::io::Result<(bool, String)> {
+    run_bounded_tool_cmd(quint_bin, args, workdir, &[])
+}
+
+fn resolve_de_quint_models_root() -> Option<PathBuf> {
+    if let Some(explicit) =
+        std::env::var_os("DE_QUINT_MODELS_ROOT").filter(|v| !v.is_empty())
+    {
+        let p = PathBuf::from(explicit);
+        if p.is_dir() {
+            return Some(p);
+        }
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        for rel in [
+            "ghq/github.com/hardenedlinux/deterministic-engineering-qnt/packages/quint-models",
+            "ghq/github.com/hardenedlinux/deterministic-engineering/packages/quint-models",
+        ] {
+            let cand = PathBuf::from(&home).join(rel);
+            if cand.is_dir() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+fn extract_quint_de_imports(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if let Some((_, rest)) = code.split_once("from \"./de-library/")
+            && let Some((rel, _)) = rest.split_once('"')
+        {
+            let clean = rel.trim();
+            if !clean.is_empty() && !out.iter().any(|x| x == clean) {
+                out.push(clean.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// P4 / Anti-Junk-Formalization Gate for Quint 0.33 overlays:
+/// rejects degenerate tautological invariants (`val inv = true`) and standalone
+/// overlays lacking both state variables (`var `) and transition actions (`action `).
+fn detect_quint_junk_formalization(source: &str, imported_de_modules: &[String]) -> Vec<String> {
+    let mut findings = Vec::new();
+    let mut has_var = false;
+    let mut has_action = false;
+    for line in source.lines() {
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+        if code.starts_with("var ") || code.contains(" var ") {
+            has_var = true;
+        }
+        if code.starts_with("action ") || code.contains(" action ") {
+            has_action = true;
+        }
+        if (code.starts_with("val ") || code.starts_with("def "))
+            && let Some((lhs, rhs)) = code.split_once('=')
+        {
+            let rhs_trim = rhs.trim();
+            if rhs_trim == "true" || rhs_trim == "(true)" {
+                findings.push(format!(
+                    "degenerate constant-true predicate `{}`",
+                    lhs.trim()
+                ));
+            }
+        }
+    }
+    if imported_de_modules.is_empty() && (!has_var || !has_action) {
+        findings.push(
+            "standalone Quint overlay without DE library import must declare state `var` and transition `action`"
+                .to_owned(),
+        );
+    }
+    findings
+}
+
+fn resolve_de_lean_models_env() -> Option<(PathBuf, Vec<PathBuf>, Option<PathBuf>)> {
+    let root = if let Some(explicit) =
+        std::env::var_os("DE_LEAN_MODELS_ROOT").filter(|v| !v.is_empty())
+    {
+        PathBuf::from(explicit)
+    } else if let Some(home) = std::env::var_os("HOME") {
+        let mut found = None;
+        for rel in [
+            "ghq/github.com/hardenedlinux/deterministic-engineering-qnt/packages/lean-models",
+            "ghq/github.com/hardenedlinux/deterministic-engineering/packages/lean-models",
+        ] {
+            let cand = PathBuf::from(&home).join(rel);
+            if cand.is_dir() {
+                found = Some(cand);
+                break;
+            }
+        }
+        found?
+    } else {
+        return None;
+    };
+    let main_lib = root.join(".lake/build/lib/lean");
+    if !main_lib.is_dir() {
+        return None;
+    }
+    let mut search_paths = vec![main_lib];
+    // Parse local path dependencies (`path = "..."`) from lakefile.toml (e.g. LeanPoo).
+    if let Ok(lake_toml) = fs::read_to_string(root.join("lakefile.toml")) {
+        for line in lake_toml.lines() {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("path")
+                && let Some((_, val)) = rest.split_once('=')
+            {
+                let dep_rel = val.trim().trim_matches('"');
+                if !dep_rel.is_empty() {
+                    let dep_lib = root.join(dep_rel).join(".lake/build/lib/lean");
+                    if dep_lib.is_dir() && !search_paths.iter().any(|p| p == &dep_lib) {
+                        search_paths.push(dep_lib);
+                    }
+                }
+            }
+        }
+    }
+    // Resolve matching elan toolchain binary from `lean-toolchain` (e.g. leanprover/lean4:v4.34.0).
+    let mut matched_lean_bin = None;
+    if let Ok(tc_raw) = fs::read_to_string(root.join("lean-toolchain"))
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        let tc = tc_raw.trim();
+        let dir_name = tc.replace('/', "--").replace(':', "---");
+        let cand = PathBuf::from(home)
+            .join(".elan/toolchains")
+            .join(dir_name)
+            .join("bin/lean");
+        if cand.is_file() {
+            matched_lean_bin = Some(cand);
+        }
+    }
+    Some((root, search_paths, matched_lean_bin))
+}
+
+fn extract_lean_de_imports(source: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in source.lines() {
+        let code = line.split("--").next().unwrap_or("").trim();
+        if let Some(rest) = code.strip_prefix("import ") {
+            let module = rest.split_whitespace().next().unwrap_or("");
+            if (module.starts_with("DeterministicEngineering") || module.starts_with("LeanPoo"))
+                && !out.iter().any(|m| m == module)
+            {
+                out.push(module.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// P4 / Anti-Junk-Formalization Gate for Lean 4 overlays (aligned with NeurIPS 2026
+/// Guard-Aware Junk-Value Linter): rejects vacuous tautologies (`: True`, `: 0 = 0`,
+/// `: 1 = 1`, `False ->` / `False →` antecedent collapse, and trivial `True.intro` proofs).
+fn detect_lean_junk_formalization(source: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    for (idx, line) in source.lines().enumerate() {
+        let code = line.split("--").next().unwrap_or("").trim();
+        if code.is_empty() {
+            continue;
+        }
+        let line_no = idx + 1;
+        if code.starts_with("theorem ") || code.starts_with("lemma ") {
+            if code.contains(": True :=")
+                || code.ends_with(": True")
+                || code.contains(":= True.intro")
+                || code.contains(":= trivial")
+            {
+                findings.push(format!("line {line_no}: vacuous `True` theorem"));
+            }
+            if code.contains(": 0 = 0") || code.contains(": 1 = 1") {
+                findings.push(format!("line {line_no}: vacuous constant-identity theorem"));
+            }
+            if code.contains("False ->") || code.contains("False →") {
+                findings.push(format!(
+                    "line {line_no}: vacuous `False -> ...` ex-falso theorem"
+                ));
+            }
+        }
+    }
+    findings
 }
 
 fn parse_quint_passed_tests(output: &str) -> (Vec<String>, bool) {
@@ -693,6 +892,46 @@ pub(crate) fn run_ephemeral_quint_overlay(
         });
     }
     let _guard = EphemeralVaultDir(vault_dir.clone());
+    let imported_de_modules = extract_quint_de_imports(source);
+    let de_quint_root = resolve_de_quint_models_root();
+    let mut de_library_mounted = false;
+    if let Some(ref root) = de_quint_root {
+        #[cfg(unix)]
+        {
+            if std::os::unix::fs::symlink(root, vault_dir.join("de-library")).is_ok() {
+                de_library_mounted = true;
+            }
+        }
+    }
+    let junk_findings = detect_quint_junk_formalization(source, &imported_de_modules);
+    if !junk_findings.is_empty() {
+        return json!({
+            "schema": "lambda-aitia.quint-overlay-execution.v1",
+            "modelId": model_id,
+            "extendsModel": extends_model,
+            "mode": "ephemeral-ai-overlay",
+            "libraryPackage": "@deterministic-engineering/quint-models",
+            "deLibraryMounted": de_library_mounted,
+            "importedDeLibraryModules": imported_de_modules,
+            "storedInSidecarVault": true,
+            "machineExecuted": false,
+            "typecheckPassed": false,
+            "testsPassed": false,
+            "passingTestCount": 0,
+            "countermodelAnnotationFound": cm_annotation,
+            "countermodelTestFound": false,
+            "countermodelVerified": false,
+            "junkFormalizationFindings": junk_findings,
+            "passed": false,
+            "resolverDigest": source_digest,
+            "contextDigest": context_digest,
+            "diagnostics": [format!(
+                "P4/Junk-Formalization gate: vacuous Quint overlay rejected: {}",
+                junk_findings.join("; ")
+            )],
+            "actionAuthorized": false,
+        });
+    }
     let qnt_path = vault_dir.join(&model_id);
     if let Err(e) = fs::write(&qnt_path, source) {
         return json!({
@@ -775,6 +1014,9 @@ pub(crate) fn run_ephemeral_quint_overlay(
         "extendsModel": extends_model,
         "mode": "ephemeral-ai-overlay",
         "libraryPackage": "@deterministic-engineering/quint-models",
+        "deLibraryMounted": de_library_mounted,
+        "importedDeLibraryModules": imported_de_modules,
+        "junkFormalizationFindings": [],
         "storedInSidecarVault": true,
         "machineExecuted": true,
         "typecheckPassed": tc_ok,
@@ -949,6 +1191,8 @@ pub(crate) fn run_ephemeral_lean_overlay(
     let source_digest = crate::source_tree::sha256(source.as_bytes());
     let cm_annotation = source.contains("@countermodel");
     let (theorems, forbidden_tokens) = scan_lean_source_meta(source);
+    let imported_de_lean = extract_lean_de_imports(source);
+    let junk_findings = detect_lean_junk_formalization(source);
     let cm_theorem_found = theorems
         .iter()
         .any(|t| t.to_ascii_lowercase().contains("countermodel"));
@@ -1031,7 +1275,44 @@ pub(crate) fn run_ephemeral_lean_overlay(
         });
     }
 
-    let Some(lean_bin) = resolve_lean_binary() else {
+    if !junk_findings.is_empty() {
+        return json!({
+            "schema": "lambda-aitia.lean-overlay-execution.v1",
+            "modelId": model_id,
+            "extendsModel": extends_model,
+            "mode": "ephemeral-ai-overlay",
+            "libraryPackage": "@deterministic-engineering/lean-models",
+            "importedDeLibraryModules": imported_de_lean,
+            "storedInSidecarVault": true,
+            "machineExecuted": false,
+            "proofClean": false,
+            "theoremCount": theorems.len(),
+            "theorems": theorems,
+            "countermodelAnnotationFound": cm_annotation,
+            "countermodelTheoremFound": cm_theorem_found,
+            "countermodelVerified": false,
+            "junkFormalizationFindings": junk_findings,
+            "passed": false,
+            "resolverDigest": source_digest,
+            "contextDigest": context_digest,
+            "diagnostics": [format!(
+                "P4/Junk-Formalization gate: vacuous or junk-value Lean theorem rejected: {}",
+                junk_findings.join("; ")
+            )],
+            "actionAuthorized": false,
+        });
+    }
+
+    let de_lean_env = resolve_de_lean_models_env();
+    let lean_bin_opt = if !imported_de_lean.is_empty() {
+        de_lean_env
+            .as_ref()
+            .and_then(|(_, _, matched)| matched.clone())
+            .or_else(resolve_lean_binary)
+    } else {
+        resolve_lean_binary()
+    };
+    let Some(lean_bin) = lean_bin_opt else {
         return json!({
             "schema": "lambda-aitia.lean-overlay-execution.v1",
             "modelId": model_id,
@@ -1096,8 +1377,19 @@ pub(crate) fn run_ephemeral_lean_overlay(
     }
 
     let lean_str = lean_path.to_string_lossy().into_owned();
-    let (kernel_ok, kernel_out) = run_bounded_quint_cmd(&lean_bin, &[&lean_str], &vault_dir)
-        .unwrap_or_else(|e| (false, format!("failed to spawn lean kernel: {e}")));
+    let lean_path_env = de_lean_env.as_ref().and_then(|(_, paths, _)| {
+        std::env::join_paths(paths)
+            .ok()
+            .and_then(|os| os.into_string().ok())
+    });
+    let de_library_mounted = lean_path_env.is_some();
+    let extra_env: Vec<(&str, &str)> = match lean_path_env.as_deref() {
+        Some(lp) => vec![("LEAN_PATH", lp)],
+        None => Vec::new(),
+    };
+    let (kernel_ok, kernel_out) =
+        run_bounded_tool_cmd(&lean_bin, &[&lean_str], &vault_dir, &extra_env)
+            .unwrap_or_else(|e| (false, format!("failed to spawn lean kernel: {e}")));
     let mut diagnostics: Vec<String> = Vec::new();
     let kernel_mentions_sorry =
         kernel_out.contains("sorryAx") || kernel_out.contains("uses 'sorry'");
@@ -1131,6 +1423,9 @@ pub(crate) fn run_ephemeral_lean_overlay(
         "extendsModel": extends_model,
         "mode": "ephemeral-ai-overlay",
         "libraryPackage": "@deterministic-engineering/lean-models",
+        "deLibraryMounted": de_library_mounted,
+        "importedDeLibraryModules": imported_de_lean,
+        "junkFormalizationFindings": [],
         "storedInSidecarVault": true,
         "machineExecuted": true,
         "kernelPassed": kernel_ok,
@@ -1280,5 +1575,75 @@ module ephemeral_toctou_itf {
                 .as_str()
                 .is_some_and(|d| d.starts_with("sha256:") && d.len() == 71)
         );
+    }
+
+    #[test]
+    fn anti_junk_formalization_gate_rejects_vacuous_quint_and_lean_overlays() {
+        let ctx = hex64('3');
+        let junk_quint = "// @countermodel step=step invariant=safe max-steps=4\nmodule j {\n  val safe = true\n}\n";
+        let q_out = run_ephemeral_quint_overlay(junk_quint, Some("Junk.qnt"), &ctx, None);
+        assert_eq!(q_out["passed"], json!(false));
+        assert!(
+            q_out["junkFormalizationFindings"]
+                .as_array()
+                .is_some_and(|a| !a.is_empty()),
+            "expected junk findings: {q_out}"
+        );
+
+        let junk_lean = "-- @countermodel\ntheorem fake : True := trivial\ntheorem fakeCountermodel : 0 = 0 := rfl\n";
+        let l_out = run_ephemeral_lean_overlay(junk_lean, Some("Junk.lean"), &ctx, None);
+        assert_eq!(l_out["passed"], json!(false));
+        assert_eq!(l_out["proofClean"], json!(false));
+        assert!(
+            l_out["junkFormalizationFindings"]
+                .as_array()
+                .is_some_and(|a| a.len() >= 2),
+            "expected Lean junk findings: {l_out}"
+        );
+    }
+
+    #[test]
+    fn de_library_direct_import_works_for_quint_and_lean_overlays() {
+        let ctx = hex64('4');
+        if resolve_quint_binary().is_some() && resolve_de_quint_models_root().is_some() {
+            let src = r#"// @quint-extends engineering.concurrency.fenced-coalescing-mailbox
+// @countermodel step=stepMailboxFlood invariant=safety max-steps=6
+module de_import_overlay {
+  import concurrency_fenced_mailbox.* from "./de-library/engineering/concurrency/fenced-coalescing-mailbox/FencedCoalescingMailbox"
+  run overlayPositiveTest = coalescedStaleDropTest
+  run overlayCountermodelTest = mailboxFloodViolatesSafetyTest
+}
+"#;
+            let out = run_ephemeral_quint_overlay(src, Some("DeImportOverlay.qnt"), &ctx, None);
+            assert_eq!(out["passed"], json!(true), "quint de import output: {out}");
+            assert_eq!(out["deLibraryMounted"], json!(true));
+            assert_eq!(out["itfCounterexampleCaptured"], json!(true));
+            assert!(
+                out["importedDeLibraryModules"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            );
+        }
+
+        if resolve_de_lean_models_env().is_some() {
+            let lean_src = r#"-- @lean-extends DeterministicEngineering.Engineering.Backpressure
+-- @countermodel
+import DeterministicEngineering.Engineering.Backpressure
+
+theorem bounded_add_comm (a b : Nat) : a + b = b + a := Nat.add_comm a b
+
+theorem unboundedCountermodel (n : Nat) : n < n + 1 := Nat.lt_succ_self n
+"#;
+            let l_out =
+                run_ephemeral_lean_overlay(lean_src, Some("DeImportLeanOverlay.lean"), &ctx, None);
+            assert_eq!(l_out["passed"], json!(true), "lean de import output: {l_out}");
+            assert_eq!(l_out["deLibraryMounted"], json!(true));
+            assert_eq!(l_out["proofClean"], json!(true));
+            assert!(
+                l_out["importedDeLibraryModules"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+            );
+        }
     }
 }
