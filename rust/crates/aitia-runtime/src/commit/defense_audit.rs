@@ -235,6 +235,26 @@ pub(crate) fn run_review_flow_step_json(
     payload.insert("unstagedDiff".to_owned(), json!(unstaged_diff));
     payload.insert("baseRefDiff".to_owned(), json!(base_ref_diff));
 
+    // Cold-read native Yuanxu `(yuanxu! ...)` project declaration from `init.ss`
+    // (regular non-symlink file, <= 128 KiB, zero eval) when not passed explicitly.
+    if payload
+        .get("yuanxuInitSexp")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        let init_path = repo_dir.join("init.ss");
+        if let Ok(meta) = std::fs::symlink_metadata(&init_path)
+            && !meta.file_type().is_symlink()
+            && meta.is_file()
+            && meta.len() <= 131_072
+            && let Ok(raw) = std::fs::read_to_string(&init_path)
+            && raw.contains("(yuanxu!")
+        {
+            payload.insert("yuanxuInitSexp".to_owned(), json!(raw));
+            payload.insert("yuanxuInitSource".to_owned(), json!("init.ss"));
+        }
+    }
+
     let archive_vault = req
         .get("vaultDir")
         .and_then(Value::as_str)

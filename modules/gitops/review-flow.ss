@@ -26,6 +26,7 @@
                  relational-choice-program
                  relational-choice-solve
                  relational-program-query)
+        (only-in "../../interface.ss" DeVerificationMonitoring)
         "diff-governance.ss"
         "sidecar-audit.ss")
 
@@ -154,136 +155,28 @@
       (template := template)
       (action-authorized? := #f)))
 
-;; ── DE Formal Library Catalog Recommender (37 Quint + 54 Lean SM17-SM37) ───
+;; ── DE Formal Library Recommender (Declaratively Delegated to :deterministic-engineering) ─
 
-(def (mk-de-rec model-id kind pkg why)
-  (.o (model-id := model-id)
-      (formal-kind := kind)
-      (mode := "upstream-library-reuse")
-      (library-package := pkg)
-      (why-matched := why)
-      (ephemeral-overlay-rule := "For project-specific extensions use `// @quint-extends` + `// @countermodel` (MR05) or Lean `LeanPoo.ObjectContract.refine` in sidecar vault.")))
+(def (take-at-most xs cap)
+  (if (<= (length xs) cap)
+    xs
+    (let loop ((rest xs) (n cap) (acc '()))
+      (if (or (<= n 0) (null? rest))
+        (reverse acc)
+        (loop (cdr rest) (- n 1) (cons (car rest) acc))))))
 
-(def (recommend-de-formal-models target-repo changed-paths (open-edb-signals '()))
-  (let* ((joined (string-join (append (cons target-repo changed-paths) open-edb-signals) " "))
-         (recs '())
-         (add! (lambda (r) (set! recs (append recs (list r))))))
-    ;; ASP semantic-open-edb.v1 concurrency / TOCTOU / lock / reentry structural signals
-    (when (or (str-has? joined "toctou-check-mutate")
-              (str-has? joined "unsync-shared-mutation")
-              (str-has? joined "concurrent-entry")
-              (str-has? joined "race"))
-      (add! (mk-de-rec "mvcc-ssi-write-skew" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "ASP Open EDB check-then-act / write-skew concurrency hazard (MVCC/SSI)"))
-      (add! (mk-de-rec "durable-ai-context-ssi" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Multi-agent ReadSet x WriteSet SSI conflict arbitration")))
-    (when (or (str-has? joined "holds-lock-across-await")
-              (str-has? joined "state-reentry")
-              (str-has? joined "deadlock")
-              (str-has? joined "arbitration"))
-      (add! (mk-de-rec "federated-arbitration-liveness" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B13 bounded retry, deadlock cycle latching & absorbing terminal phase"))
-      (add! (mk-de-rec "structured-cancellation" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Parent-child quiescence, lock-across-await & lease fencing")))
-    ;; DE B14-B21 security defense pillars
-    (when (or (str-has? joined "supply_chain") (str-has? joined "supply-chain")
-              (str-has? joined "enclave") (str-has? joined "tee")
-              (str-has? joined "attestation"))
-      (add! (mk-de-rec "supply-chain-provenance" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B14 hermetic build, two-builder parity & dependency pinning"))
-      (add! (mk-de-rec "confidential-enclave-attestation" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B15 non-debug TEE quote, TCB floor & single-use nonce binding")))
-    (when (or (str-has? joined "key_rotation") (str-has? joined "shred")
-              (str-has? joined "post_quantum") (str-has? joined "pq")
-              (str-has? joined "zk_selective") (str-has? joined "disclosure"))
-      (add! (mk-de-rec "key-rotation-crypto-shredding" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B16 monotonic epoch rotation, AAD isolation & cryptographic erasure"))
-      (add! (mk-de-rec "post-quantum-crypto-agility" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B17 dual-leg hybrid verification, anti-downgrade & single-use OTS leaf"))
-      (add! (mk-de-rec "zk-selective-disclosure" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B18 zero secret over-disclosure, Sigma proof & single-use nullifier")))
-    (when (or (str-has? joined "geo_residency") (str-has? joined "sovereignty")
-              (str-has? joined "federated_org") (str-has? joined "treaty")
-              (str-has? joined "model_weight") (str-has? joined "inference"))
-      (add! (mk-de-rec "geo-residency-sovereignty" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B19 cross-border permit & inference geo-fencing"))
-      (add! (mk-de-rec "federated-org-reciprocity" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B20 ratified bilateral treaty, dual org countersig & dispute freeze"))
-      (add! (mk-de-rec "model-weight-inference-attestation" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "B21 pinned weight Merkle root, allowlisted LoRA & deterministic sampling")))
-    (when (or (str-has? joined "gitops") (str-has? joined "subprocess")
-              (str-has? joined "sidecar") (str-has? joined "worktree"))
-      (add! (mk-de-rec "GitopsSubprocessConfinementAndArgInjection" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM32 Git/subprocess env neutralization & fsmonitor/arg confinement"))
-      (add! (mk-de-rec "effect-handoff" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Prepare / durable-commit / emit exact-effect handoff safety")))
-    (when (or (str-has? joined "auth") (str-has? joined "token")
-              (str-has? joined "grpc") (str-has? joined "bearer"))
-      (add! (mk-de-rec "ControlPlaneAuthAndGovernanceConfinement" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM26 non-blank constant-time Bearer auth & Operator E-Stop confinement"))
-      (add! (mk-de-rec "oauth-token-lifecycle" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Token replay, nonce single-use & refresh epoch monotonicity")))
-    (when (or (str-has? joined "hook") (str-has? joined "protocol")
-              (str-has? joined "governance") (str-has? joined "cedar")
-              (str-has? joined "policy"))
-      (add! (mk-de-rec "HookPolicyAndProtocolContractConfinement" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM33 fail-closed hook/protocol contract & trust-floor preservation"))
-      (add! (mk-de-rec "governance-sod" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Separation of Duties & forbid-veto precedence")))
-    (when (or (str-has? joined "weaver") (str-has? joined "harness")
-              (str-has? joined "search") (str-has? joined "stream")
-              (str-has? joined "tool"))
-      (add! (mk-de-rec "GraphWitnessAndHarnessConfinement" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM35 harness Cedar read-only confinement & bounded Weaver route loading"))
-      (add! (mk-de-rec "agent-ifc-capability" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "AI Agent control/data segregation & capability IFC (CaMeL/FIDES)")))
-    (when (or (str-has? joined "storage") (str-has? joined "cas")
-              (str-has? joined "sqlite") (str-has? joined "session"))
-      (add! (mk-de-rec "StorageBoundaryIntegrityAndSyncConfinement" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM31 CAS integrity, serde bounds & immutable index replay"))
-      (add! (mk-de-rec "wal-crash-recovery" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Crash-safe durability & atomic persistence")))
-    (when (or (str-has? joined "funflow") (str-has? joined "graph-engine")
-              (str-has? joined "choice") (str-has? joined "workflow"))
-      (add! (mk-de-rec "SingleOwnerGraphGovernanceConfinement" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM25 single-owner GraphEngine convergence & reachable governance"))
-      (add! (mk-de-rec "structured-cancellation" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Parent-child quiescence & lease fencing")))
-    (if (null? recs)
-      (list (mk-de-rec "SubprocessEnvScrubAndAuthTiming" "lean4"
-                       "@deterministic-engineering/lean-models"
-                       "SM24 default baseline subprocess & constant-time auth floor")
-            (mk-de-rec "agent-ifc-capability" "quint"
-                       "@deterministic-engineering/quint-models"
-                       "Default AI Agent capability confinement model"))
-      ;; Keep compact top 4 recommendations for LLM context efficiency
-      (if (> (length recs) 4)
-        (list (list-ref recs 0) (list-ref recs 1) (list-ref recs 2) (list-ref recs 3))
-        recs))))
+(def (recommend-de-formal-models
+      target-repo changed-paths (open-edb-signals '()) (yuanxu-init-sexp #f) (yuanxu-init-source "init.ss"))
+  (let* ((project-fn (.get DeVerificationMonitoring project-monitoring))
+         (proj (project-fn
+                yuanxu-init-sexp: yuanxu-init-sexp
+                yuanxu-init-source: yuanxu-init-source
+                target-repo: target-repo
+                changed-paths: changed-paths
+                open-edb-signals: open-edb-signals))
+         (recs (.get proj recommended-formal-models))
+         (cap (if (.get proj explicit-selection?) 8 4)))
+    (take-at-most recs cap)))
 
 ;; ── Pre-Execution DAG Cycle Check on `(depends-on a b)` ────────────────────
 
@@ -735,19 +628,12 @@
                   ((equal? (.get (car xs) formal-kind) "quint") (car xs))
                   (else (loop (cdr xs))))))
          (extends-id (if qrec (.get qrec model-id) "agent-ifc-capability")))
-    (string-append
-     "// @quint-extends " extends-id "\n"
-     "// @countermodel\n"
-     "module EphemeralOverlay {\n"
-     "  var inputValid: bool\n"
-     "  var authorized: bool\n\n"
-     "  def failClosedInv: bool = authorized implies inputValid\n\n"
-     "  action init = all { inputValid' = false, authorized' = false }\n"
-     "  action acceptValid = all { inputValid' = true, authorized' = true }\n"
-     "  action buggyFallback = all { inputValid' = false, authorized' = true }\n\n"
-     "  run safePathTest = init.then(acceptValid).expect(failClosedInv)\n"
-     "  run mr05CountermodelTest = init.then(buggyFallback).expect(not(failClosedInv))\n"
-     "}")))
+    (string-join
+     (list (string-append "// @quint-extends " extends-id)
+           "// @countermodel step=<buggyStepAction> invariant=safety max-steps=6"
+           "// Author a project-specific Quint 0.33 module modeling the target repo's real state variables,"
+           "// `val safety: bool = ...`, >=1 positive `run ...Test`, and >=1 `*Countermodel*Test`.")
+     "\n")))
 
 (def (render-lean-overlay-template recs)
   (let* ((lrec (let loop ((xs recs))
@@ -756,20 +642,12 @@
                   ((equal? (.get (car xs) formal-kind) "lean4") (car xs))
                   (else (loop (cdr xs))))))
          (extends-id (if lrec (.get lrec model-id) "SubprocessEnvScrubAndAuthTiming")))
-    (string-append
-     "-- @lean-extends " extends-id "\n"
-     "-- @countermodel\n"
-     "namespace EphemeralOverlay\n\n"
-     "def failClosedInv (inputValid authorized : Bool) : Prop :=\n"
-     "  authorized = true -> inputValid = true\n\n"
-     "theorem safePathPreservesInv : failClosedInv true true := by\n"
-     "  intro _; rfl\n\n"
-     "theorem mr05CountermodelUnsafeFallback : Not (failClosedInv false true) := by\n"
-     "  intro h\n"
-     "  exact Bool.false_ne_true (h rfl)\n\n"
-     "#print axioms safePathPreservesInv\n"
-     "#print axioms mr05CountermodelUnsafeFallback\n\n"
-     "end EphemeralOverlay")))
+    (string-join
+     (list (string-append "-- @lean-extends " extends-id)
+           "-- @countermodel"
+           "-- Author a project-specific Lean 4 namespace with zero sorry/axiom, >=1 positive theorem,"
+           "-- and >=1 `*Countermodel*` refutation theorem verified by `#print axioms`.")
+     "\n")))
 
 ;; ── Single-Source-of-Truth Tool-Calling JSON Schema Projection ─────────────
 
@@ -935,8 +813,16 @@
                              (or (not requested-choice)
                                  (equal? requested-choice "")
                                  (if (member requested-choice +known-review-choices+) #t #f))))
+         (de-proj ((.get DeVerificationMonitoring project-monitoring)
+                   yuanxu-init-sexp: (opt-slot input 'yuanxu-init-sexp #f)
+                   yuanxu-init-source: (opt-slot input 'yuanxu-init-source "init.ss")
+                   target-repo: target-repo
+                   changed-paths: changed-paths
+                   open-edb-signals: (opt-slot input 'open-edb-signals '())))
+         (yuanxu-valid? (.get de-proj yuanxu-valid?))
          (merged-rule-packs
-          (append (opt-slot input 'rule-packs '())
+          (append (.get de-proj feature-rule-packs)
+                  (opt-slot input 'rule-packs '())
                   (if parsed-plan (.get parsed-plan rule-packs) '())))
          (merged-formal-models
           (append (opt-slot input 'formal-models '())
@@ -989,11 +875,13 @@
          (choice-sol
           (solve-review-finite-choice
            ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved?
-           (or plan-floor-violation? (not plan-valid?))))
+           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?))))
          (tc (.get diff-res temporal-causality))
          (competing-hyps (.get tc competing-hypotheses))
-         (epistemic-status (if plan-valid? (.get ascent-res epistemic-status) "Refuted"))
-         (admissible? (and plan-valid? (.get ascent-res admissible?)))
+         (epistemic-status (if (and plan-valid? yuanxu-valid?)
+                             (.get ascent-res epistemic-status)
+                             "Refuted"))
+         (admissible? (and plan-valid? yuanxu-valid? (.get ascent-res admissible?)))
          (staged-clean? (= (.get diff-res staged-findings-count) 0))
          (world-count (.get choice-sol world-count))
          (unique-fenced-world?
@@ -1004,14 +892,16 @@
                                 unique-fenced-world?
                                 human-approved?
                                 staged-clean?))
-         (recs (recommend-de-formal-models
-                target-repo changed-paths (opt-slot input 'open-edb-signals '())))
+         (recs (take-at-most
+                (.get de-proj recommended-formal-models)
+                (if (.get de-proj explicit-selection?) 8 4)))
          ;; Token-budgeted progressive self-discovery: emit full grammar/template on Turn 1
          ;; (`discover`), on any invalid plan/choice (`selfHealing`), or on `deep-spec`;
          ;; omit bulky grammar/template on Turn 2+ valid plans to save ~60% LLM tokens!
          (emit-teaching-kit?
           (or (not choice-valid?)
               (not plan-valid?)
+              (not yuanxu-valid?)
               (not requested-choice)
               (equal? requested-choice "discover")
               (equal? disclosure "deep-spec")))
@@ -1019,6 +909,10 @@
                    repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
          (self-healing
           (cond
+           ((not yuanxu-valid?)
+            (.o (rejected-choice := (or requested-choice "discover"))
+                (message := (or (.get de-proj yuanxu-error) "Invalid Yuanxu `(yuanxu! ...)` declaration"))
+                (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices))))
            ((not plan-valid?)
             (.o (rejected-choice := (or requested-choice "validate-plan"))
                 (message := (or (.get parsed-plan error) "Invalid `(aitia-review-plan ...)` S-expression"))
@@ -1053,21 +947,26 @@
               (base-ref-findings-count := (.get diff-res base-ref-findings-count))
               (rule-packs-applied := (.get diff-res rule-packs-applied))
               (core-floor-preserved? := (.get diff-res core-floor-preserved?))
-              (funflow-receipts-count := (.get diff-res funflow-receipts-count)))))
+              (funflow-receipts-count := (.get diff-res funflow-receipts-count))))
+         (merged-blockers
+          (let* ((b (.get ascent-res blockers))
+                 (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
+                 (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b))))
+            b)))
     (.o (:: @ FunflowReviewFrontier.)
-        (choice-accepted? := choice-valid?)
+        (choice-accepted? := (and choice-valid? yuanxu-valid?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
+        (de-monitoring-projection := de-proj)
         (epistemic-status := epistemic-status)
         (world-count := world-count)
         (admissible? := (and choice-valid? admissible?))
         (fenced-tail-admitted? := fenced-admitted?)
         (open-obligations := (.get ascent-res open-obligations))
         (supported-obligations := (.get ascent-res supported-obligations))
-        (blockers := (if plan-valid? (.get ascent-res blockers)
-                         (cons "invalid-declarative-review-plan" (.get ascent-res blockers))))
+        (blockers := merged-blockers)
         (competing-hypotheses := competing-hyps)
         (ascent-choice-solution := choice-sol)
         (plan-validation := plan-validation)

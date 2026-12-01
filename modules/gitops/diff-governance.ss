@@ -435,8 +435,9 @@
   (let ((code (.get ctx code)))
     (and (non-empty-string? code)
          (or (str-has? code "recover()")
-             (and (str-has? code "if err != nil")
-                  (str-has? code "return nil"))))))
+             (and (str-has? code "err != nil")
+                  (str-has? code "return nil"))
+             (str-has? code "_ = err")))))
 
 (def (ts-js-silent-fallback-line? ctx)
   (let ((code (.get ctx code)))

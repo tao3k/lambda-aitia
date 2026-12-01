@@ -474,4 +474,50 @@
         (check-equal? (.get r-asp unconfirmed-repro-witnesses) '("wit-unconfirmed"))
         (check-equal? (.get r-asp g2-dirty-repro-patches) '("wit-g2-dirty"))
         (check-equal? (and (member "de-g2-dirty-repro-patch" (.get r-asp blockers)) #t) #t)
-        (check-equal? (.get r-asp action-authorized?) #f)))))
+        (check-equal? (.get r-asp action-authorized?) #f)))
+
+    (test-case "Declarative DE interface via Yuanxu init activates only enabled DE modules and monotonic packs"
+      (let* ((ctx "sha256:deyuanxu11111111111111111111111111111111111111111111111111111111")
+             (unbounded-diff
+              (string-append
+               "diff --git a/src/queue.rs b/src/queue.rs\n"
+               "--- a/src/queue.rs\n"
+               "+++ b/src/queue.rs\n"
+               "@@ -1,2 +1,3 @@\n"
+               " pub fn start() {\n"
+               "+    let (_tx, _rx) = tokio::sync::mpsc::unbounded_channel::<u64>();\n"
+               " }\n"))
+             (r-enabled
+              (gitops-review-flow-step
+               (.o target-repo: "rust-queue"
+                   context-digest: ctx
+                   changed-paths: '("src/queue.rs")
+                   unstaged-diff: unbounded-diff
+                   yuanxu-init-sexp:
+                   "(import :tao3k/yuanxu/module-system/selection/init-syntax)
+                    (yuanxu! :load-modules \"./library\" mode: explicit mount: Library
+                      :profiles (assurance.bounded-proof bound.standard)
+                      (backpressure-tokio-rayon))")))
+             (r-disabled
+              (gitops-review-flow-step
+               (.o target-repo: "rust-queue"
+                   context-digest: ctx
+                   changed-paths: '("src/queue.rs")
+                   unstaged-diff: unbounded-diff
+                   yuanxu-init-sexp:
+                   "(import :tao3k/yuanxu/module-system/selection/init-syntax)
+                    (yuanxu! :load-modules \"./library\" mode: explicit mount: Library
+                      (defense-profiles))")))
+             (dp-en (.get r-enabled de-monitoring-projection))
+             (dp-dis (.get r-disabled de-monitoring-projection)))
+        (check-equal? (.get dp-en activation-mode) "yuanxu-explicit")
+        (check-equal? (.get dp-en enabled-modules) '("backpressure-tokio-rayon"))
+        (check-equal? (and (member "unbounded-channel" (.get dp-en required-asp-lenses)) #t) #t)
+        (check-equal? (> (.get (.get r-enabled shared-prefix) total-diff-findings) 0) #t)
+        (check-equal? (and (member "de-backpressure-tokio-rayon"
+                                   (.get (.get r-enabled shared-prefix) rule-packs-applied)) #t) #t)
+        ;; When `backpressure-tokio-rayon` is NOT enabled, its pack is NOT activated.
+        (check-equal? (.get dp-dis enabled-modules) '("defense-profiles"))
+        (check-equal? (.get (.get r-disabled shared-prefix) total-diff-findings) 0)
+        (check-equal? (.get r-enabled action-authorized?) #f)
+        (check-equal? (.get r-disabled action-authorized?) #f)))))

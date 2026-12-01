@@ -427,6 +427,37 @@ pub(crate) fn run_repro_witness_sandbox(
         }
     };
 
+    let ephemeral_patch_diff: Option<String> = req
+        .get("patchDiff")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            if s.len() > MAX_REPRO_TEST_BYTES {
+                Err(err("patchDiff exceeds 128 KiB safety bound"))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()?;
+
+    let ephemeral_patch_file: Option<(PathBuf, String)> = match (
+        req.get("patchPath").and_then(Value::as_str),
+        req.get("patchSource").and_then(Value::as_str),
+    ) {
+        (Some(path_raw), Some(source)) => {
+            if source.len() > MAX_REPRO_TEST_BYTES {
+                return Err(err("patchSource exceeds 128 KiB safety bound"));
+            }
+            Some((validate_safe_rel_path(path_raw)?, source.to_owned()))
+        }
+        (None, None) => None,
+        _ => {
+            return Err(err(
+                "patchPath and patchSource must either both be provided or both omitted",
+            ));
+        }
+    };
+
     let timeout_secs = match req.get("timeoutSecs").and_then(Value::as_u64) {
         Some(n) if (1..=MAX_REPRO_TIMEOUT_SECS).contains(&n) => n,
         Some(n) => {
@@ -482,21 +513,36 @@ pub(crate) fn run_repro_witness_sandbox(
     let cand_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.head_commit, "cand")?;
     apply_patch_to_worktree(cand_wt.path(), &staged_diff)?;
     apply_patch_to_worktree(cand_wt.path(), &unstaged_diff)?;
-    if let Some((ref rel_path, ref source)) = injected_test {
+    let has_ephemeral_patch = ephemeral_patch_diff.is_some() || ephemeral_patch_file.is_some();
+    if let Some(ref patch_diff) = ephemeral_patch_diff {
+        apply_patch_to_worktree(cand_wt.path(), patch_diff)?;
+    }
+    if let Some((ref rel_path, ref source)) = ephemeral_patch_file {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
     }
-    let patch_run = run_bounded_sandbox_cmd(&argv, cand_wt.path(), timeout)?;
-    let patch_repro_passed = !patch_run.timed_out && patch_run.exit_code == Some(0);
 
     // 4. Phase 3 — Native Gerbil Scheme G2 anti-cheating audit (zero TS/Bun/Node).
+    //    Audit `cand_wt` BEFORE injecting the repro test file whenever an ephemeral read-only
+    //    candidate fix was supplied so Scheme G2 audits the exact proposed production fix!
+    let g2_audit_target = if has_ephemeral_patch {
+        cand_wt.path()
+    } else {
+        repo_dir
+    };
     let g2_report = super::defense_audit::audit_git_repo_defense_with_packs(
-        repo_dir,
+        g2_audit_target,
         base_ref,
         false,
         &[],
         &[],
         session_opt,
     )?;
+
+    if let Some((ref rel_path, ref source)) = injected_test {
+        inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+    }
+    let patch_run = run_bounded_sandbox_cmd(&argv, cand_wt.path(), timeout)?;
+    let patch_repro_passed = !patch_run.timed_out && patch_run.exit_code == Some(0);
     let patch_g2_findings: u64 = match g2_report.get("totalFindings").and_then(Value::as_u64) {
         Some(n) => n,
         None => match g2_report.get("g2Findings").and_then(Value::as_array) {

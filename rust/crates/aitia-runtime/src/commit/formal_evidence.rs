@@ -501,6 +501,11 @@ fn extract_countermodel_itf_spec(source: &str) -> Option<(String, String, u32)> 
                     && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                 {
                     step_action = Some(s.to_owned());
+                } else if let Some(inv) = tok.strip_prefix("invariant=")
+                    && !inv.is_empty()
+                    && inv.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    invariant = Some(inv.to_owned());
                 } else if let Some(m) = tok.strip_prefix("max-steps=")
                     && let Ok(parsed) = m.parse::<u32>()
                     && (1..=32).contains(&parsed)
@@ -514,6 +519,10 @@ fn extract_countermodel_itf_spec(source: &str) -> Option<(String, String, u32)> 
                 invariant = Some("safety".to_owned());
             } else if trimmed.starts_with("val safe ") || trimmed.starts_with("val safe=") {
                 invariant = Some("safe".to_owned());
+            } else if trimmed.starts_with("val failClosedInv")
+                || trimmed.starts_with("def failClosedInv")
+            {
+                invariant = Some("failClosedInv".to_owned());
             }
         }
     }
