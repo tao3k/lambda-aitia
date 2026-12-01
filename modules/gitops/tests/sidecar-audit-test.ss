@@ -433,4 +433,45 @@
         ;; Single-source-of-truth tool schema projection
         (check-equal? (.get tool-schema name) "aitia_review_step")
         (check-equal? (.get tool-schema read-only?) #t)
-        (check-equal? (.get tool-schema action-authorized?) #f)))))
+        (check-equal? (.get tool-schema action-authorized?) #f)))
+
+    (test-case "ASCENT repro witness verification & ASP Open EDB model recommender"
+      (let* ((ctx "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+             (itf-d "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
+             (r-asp
+              (gitops-review-flow-step
+               (.o target-repo: "marlin-agent-core"
+                   context-digest: ctx
+                   changed-paths: '("crates/marlin-agent-kernel/src/tx.rs")
+                   open-edb-signals: '("toctou-check-mutate" "holds-lock-across-await")
+                   repro-witnesses:
+                   (list (.o witness-id: "wit-confirmed"
+                             model-id: "mvcc-ssi-write-skew"
+                             context-digest: ctx
+                             itf-trace-digest: itf-d
+                             base-repro-failed?: #t
+                             patch-repro-passed?: #t
+                             patch-g2-findings: 0)
+                         (.o witness-id: "wit-unconfirmed"
+                             model-id: "mvcc-ssi-write-skew"
+                             context-digest: ctx
+                             itf-trace-digest: itf-d
+                             base-repro-failed?: #f
+                             patch-repro-passed?: #t
+                             patch-g2-findings: 0)
+                         (.o witness-id: "wit-g2-dirty"
+                             model-id: "mvcc-ssi-write-skew"
+                             context-digest: ctx
+                             itf-trace-digest: itf-d
+                             base-repro-failed?: #t
+                             patch-repro-passed?: #t
+                             patch-g2-findings: 2)))))
+             (rec-ids (map (lambda (m) (.get m model-id))
+                           (.get r-asp recommended-formal-models))))
+        (check-equal? (and (member "mvcc-ssi-write-skew" rec-ids) #t) #t)
+        (check-equal? (and (member "federated-arbitration-liveness" rec-ids) #t) #t)
+        (check-equal? (.get r-asp confirmed-repro-witnesses) '("wit-confirmed"))
+        (check-equal? (.get r-asp unconfirmed-repro-witnesses) '("wit-unconfirmed"))
+        (check-equal? (.get r-asp g2-dirty-repro-patches) '("wit-g2-dirty"))
+        (check-equal? (and (member "de-g2-dirty-repro-patch" (.get r-asp blockers)) #t) #t)
+        (check-equal? (.get r-asp action-authorized?) #f)))))

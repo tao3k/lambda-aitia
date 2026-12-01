@@ -147,6 +147,76 @@ pub(crate) fn verify_formal_evidence(
             "resolverDigest": resolver_digest,
         }));
     }
+    let mut confirmed_repro_witnesses: Vec<Value> = Vec::new();
+    if let Some(witnesses) = formal.get("reproWitnesses").and_then(Value::as_array) {
+        for witness in witnesses {
+            let wid = witness["witnessId"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| err("Concrete repro witness missing witnessId"))?;
+            let mid = witness["modelId"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| err(format!("Repro witness `{wid}` missing modelId")))?;
+            let model_admitted = admitted_models
+                .iter()
+                .any(|m| m["modelId"].as_str() == Some(mid));
+            if !model_admitted {
+                return Err(err(format!(
+                    "Repro witness `{wid}` references un-admitted modelId `{mid}`"
+                )));
+            }
+            if witness["contextDigest"].as_str() != Some(expected_context_digest) {
+                return Err(err(format!(
+                    "Stale repro witness `{wid}` rejected: contextDigest does not match current snapshot"
+                )));
+            }
+            let itf_digest = witness["itfTraceDigest"]
+                .as_str()
+                .ok_or_else(|| err(format!("Repro witness `{wid}` missing itfTraceDigest")))?;
+            require_sha256(itf_digest, "reproWitness.itfTraceDigest")?;
+            let target_lang = witness["targetLang"]
+                .as_str()
+                .filter(|l| matches!(*l, "rust" | "go" | "scheme" | "ts" | "c" | "cpp"))
+                .ok_or_else(|| {
+                    err(format!(
+                        "Repro witness `{wid}` has unsupported targetLang (expected rust|go|scheme|ts|c|cpp)"
+                    ))
+                })?;
+            let repro_cmd = witness["reproCommand"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| err(format!("Repro witness `{wid}` missing reproCommand")))?;
+            if witness["baseReproFailed"].as_bool() != Some(true) {
+                return Err(err(format!(
+                    "Unconfirmed repro witness `{wid}` rejected: baseReproFailed must be true (zero false positives)"
+                )));
+            }
+            if witness["patchReproPassed"].as_bool() != Some(true) {
+                return Err(err(format!(
+                    "Repro witness `{wid}` rejected: patchReproPassed must be true"
+                )));
+            }
+            let g2_count = witness["patchG2Findings"].as_u64().ok_or_else(|| {
+                err(format!(
+                    "Repro witness `{wid}` missing integer patchG2Findings"
+                ))
+            })?;
+            if g2_count > 0 {
+                return Err(err(format!(
+                    "Repro witness `{wid}` rejected: candidate patch introduced {g2_count} G2 defensive defect(s)"
+                )));
+            }
+            confirmed_repro_witnesses.push(json!({
+                "witnessId": wid,
+                "modelId": mid,
+                "targetLang": target_lang,
+                "reproCommand": repro_cmd,
+                "itfTraceDigest": itf_digest,
+                "verdict": "confirmed",
+            }));
+        }
+    }
     let formal_digest = crate::source_tree::sha256(serde_json::to_string(formal)?.as_bytes());
     Ok(json!({
         "schema": "lambda-aitia.de-formal-evidence-verdict.v1",
@@ -157,6 +227,8 @@ pub(crate) fn verify_formal_evidence(
         "upstreamReuseCount": upstream_reuse_count,
         "ephemeralOverlayCount": ephemeral_overlay_count,
         "essentialGuardProbeCount": essential_probes,
+        "confirmedReproWitnesses": confirmed_repro_witnesses,
+        "confirmedReproWitnessCount": confirmed_repro_witnesses.len(),
         "actionAuthorized": false,
     }))
 }
@@ -171,11 +243,13 @@ pub(crate) fn append_formal_org_section(report: &mut String, fv: &Value) {
          - Formal Evidence Digest: {}\n\
          - Upstream Library Reuse Count: {}\n\
          - Ephemeral AI Overlay Count: {}\n\
-         - Essential Guard-Probes: {}\n",
+         - Essential Guard-Probes: {}\n\
+         - Confirmed Concrete Repro Witnesses: {}\n",
         fv["formalEvidenceDigest"].as_str().unwrap_or("unknown"),
         fv["upstreamReuseCount"].as_u64().unwrap_or(0),
         fv["ephemeralOverlayCount"].as_u64().unwrap_or(0),
         fv["essentialGuardProbeCount"].as_u64().unwrap_or(0),
+        fv["confirmedReproWitnessCount"].as_u64().unwrap_or(0),
     );
 }
 
@@ -404,6 +478,90 @@ fn parse_quint_passed_tests(output: &str) -> (Vec<String>, bool) {
     (passed, has_failing)
 }
 
+fn extract_countermodel_itf_spec(source: &str) -> Option<(String, String, u32)> {
+    let mut step_action: Option<String> = None;
+    let mut max_steps: u32 = 8;
+    let mut invariant: Option<String> = None;
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("// @countermodel") {
+            for tok in rest.split_whitespace() {
+                if let Some(s) = tok.strip_prefix("step=")
+                    && !s.is_empty()
+                    && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                {
+                    step_action = Some(s.to_owned());
+                } else if let Some(m) = tok.strip_prefix("max-steps=")
+                    && let Ok(parsed) = m.parse::<u32>()
+                    && (1..=32).contains(&parsed)
+                {
+                    max_steps = parsed;
+                }
+            }
+        }
+        if invariant.is_none() {
+            if trimmed.starts_with("val safety ") || trimmed.starts_with("val safety=") {
+                invariant = Some("safety".to_owned());
+            } else if trimmed.starts_with("val safe ") || trimmed.starts_with("val safe=") {
+                invariant = Some("safe".to_owned());
+            }
+        }
+    }
+    Some((step_action?, invariant?, max_steps))
+}
+
+fn capture_quint_countermodel_itf(
+    quint_bin: &Path,
+    qnt_str: &str,
+    vault_dir: &Path,
+    step_action: &str,
+    invariant: &str,
+    max_steps: u32,
+) -> Option<(usize, Vec<String>, String, String)> {
+    let itf_path = vault_dir.join("countermodel.itf.json");
+    let itf_arg = format!("--out-itf={}", itf_path.to_string_lossy());
+    let step_arg = format!("--step={step_action}");
+    let inv_arg = format!("--invariant={invariant}");
+    let steps_arg = format!("--max-steps={max_steps}");
+    let (ok, _out) = run_bounded_quint_cmd(
+        quint_bin,
+        &[
+            "run",
+            qnt_str,
+            &step_arg,
+            &inv_arg,
+            "--seed=7",
+            "--max-samples=200",
+            &steps_arg,
+            &itf_arg,
+        ],
+        vault_dir,
+    )
+    .ok()?;
+    // Quint `run` exits non-zero (1) when the invariant is violated by the countermodel step.
+    if ok {
+        return None;
+    }
+    let raw = fs::read_to_string(&itf_path).ok()?;
+    let parsed: Value = serde_json::from_str(&raw).ok()?;
+    let states = parsed.get("states").and_then(Value::as_array)?;
+    if states.is_empty() {
+        return None;
+    }
+    let vars: Vec<String> = parsed
+        .get("vars")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let digest = crate::source_tree::sha256(raw.as_bytes());
+    Some((states.len(), vars, digest, raw))
+}
+
 /// Machine-execute an LLM-authored Quint 0.33 ephemeral overlay strictly inside an isolated
 /// temporary sidecar vault (never touching the upstream Git repo) and enforce MR05 non-vacuous
 /// `@countermodel` verification. When `archive_vault` `(vault_dir, repo_dir)` is supplied,
@@ -574,6 +732,20 @@ pub(crate) fn run_ephemeral_quint_overlay(
 
     let cm_verified = tc_ok && tests_ok && cm_annotation && has_positive_and_cm;
     let passed = cm_verified;
+    let itf_capture = if cm_verified
+        && let Some((step_action, invariant, max_steps)) = extract_countermodel_itf_spec(source)
+    {
+        capture_quint_countermodel_itf(
+            &quint_bin,
+            &qnt_str,
+            &vault_dir,
+            &step_action,
+            &invariant,
+            max_steps,
+        )
+    } else {
+        None
+    };
     let resolver_digest = crate::source_tree::sha256(
         format!("quint-overlay-v1:{model_id}:{source_digest}").as_bytes(),
     );
@@ -593,6 +765,10 @@ pub(crate) fn run_ephemeral_quint_overlay(
         "countermodelAnnotationFound": cm_annotation,
         "countermodelTestFound": cm_test_found,
         "countermodelVerified": cm_verified,
+        "itfCounterexampleCaptured": itf_capture.is_some(),
+        "itfStepCount": itf_capture.as_ref().map_or(0, |(n, _, _, _)| *n),
+        "itfVars": itf_capture.as_ref().map_or_else(Vec::new, |(_, v, _, _)| v.clone()),
+        "itfTraceDigest": itf_capture.as_ref().map(|(_, _, d, _)| d.clone()),
         "passed": passed,
         "resolverDigest": resolver_digest,
         "contextDigest": context_digest,
@@ -611,6 +787,15 @@ pub(crate) fn run_ephemeral_quint_overlay(
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert("archivedOverlayPath".to_owned(), json!(archived_overlay));
                     obj.insert("archivedReceiptPath".to_owned(), json!(archived_receipt));
+                    if let Some((_, _, _, ref itf_raw)) = itf_capture {
+                        let itf_out_path = vault_path.join(format!("{model_id}.itf.json"));
+                        if fs::write(&itf_out_path, itf_raw).is_ok() {
+                            obj.insert(
+                                "archivedItfPath".to_owned(),
+                                json!(itf_out_path.to_string_lossy()),
+                            );
+                        }
+                    }
                 }
             }
             Err(e) => {
@@ -965,4 +1150,112 @@ pub(crate) fn run_ephemeral_lean_overlay(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hex64(ch: char) -> String {
+        format!("sha256:{}", std::iter::repeat_n(ch, 64).collect::<String>())
+    }
+
+    fn base_formal_payload(ctx: &str) -> Value {
+        json!({
+            "schema": FORMAL_EVIDENCE_SCHEMA,
+            "actionAuthorized": false,
+            "formalModels": [{
+                "modelId": "toctou-overlay.qnt",
+                "mode": "ephemeral-ai-overlay",
+                "libraryPackage": "@deterministic-engineering/quint-models",
+                "resolverDigest": hex64('a'),
+                "contextDigest": ctx,
+                "countermodelVerified": true,
+                "proofClean": true,
+                "passed": true,
+                "storedInSidecarVault": true
+            }],
+            "reproWitnesses": [{
+                "witnessId": "wit-toctou-01",
+                "modelId": "toctou-overlay.qnt",
+                "contextDigest": ctx,
+                "itfTraceDigest": hex64('b'),
+                "targetLang": "rust",
+                "reproCommand": "cargo test -p marlin-agent-kernel --test toctou_repro",
+                "baseReproFailed": true,
+                "patchReproPassed": true,
+                "patchG2Findings": 0
+            }]
+        })
+    }
+
+    #[test]
+    fn verify_formal_evidence_admits_confirmed_repro_witness_and_rejects_unconfirmed_or_g2_dirty() {
+        let ctx = hex64('1');
+        let ok = verify_formal_evidence(&base_formal_payload(&ctx), &ctx)
+            .expect("confirmed witness passes");
+        assert_eq!(ok["verified"], json!(true));
+        assert_eq!(ok["confirmedReproWitnessCount"], json!(1));
+
+        let mut unconfirmed = base_formal_payload(&ctx);
+        unconfirmed["reproWitnesses"][0]["baseReproFailed"] = json!(false);
+        assert!(verify_formal_evidence(&unconfirmed, &ctx).is_err());
+
+        let mut patch_failed = base_formal_payload(&ctx);
+        patch_failed["reproWitnesses"][0]["patchReproPassed"] = json!(false);
+        assert!(verify_formal_evidence(&patch_failed, &ctx).is_err());
+
+        let mut g2_dirty = base_formal_payload(&ctx);
+        g2_dirty["reproWitnesses"][0]["patchG2Findings"] = json!(2);
+        assert!(verify_formal_evidence(&g2_dirty, &ctx).is_err());
+
+        let mut stale = base_formal_payload(&ctx);
+        stale["reproWitnesses"][0]["contextDigest"] = json!(hex64('9'));
+        assert!(verify_formal_evidence(&stale, &ctx).is_err());
+    }
+
+    #[test]
+    fn extract_countermodel_itf_spec_parses_step_and_invariant() {
+        let src = "// @countermodel toctou step=stepToctouRace max-steps=10\nmodule m {\n  val safe = true\n}\n";
+        assert_eq!(
+            extract_countermodel_itf_spec(src),
+            Some(("stepToctouRace".to_owned(), "safe".to_owned(), 10))
+        );
+    }
+
+    #[test]
+    fn run_ephemeral_quint_overlay_captures_live_itf_trace_when_quint_installed() {
+        if resolve_quint_binary().is_none() {
+            return;
+        }
+        let ctx = hex64('2');
+        let src = r#"// @countermodel toctou step=stepRace max-steps=8
+module ephemeral_toctou_itf {
+  var checkedA: bool
+  var checkedB: bool
+  var commits: int
+  var violated: bool
+  action init = all { checkedA' = false, checkedB' = false, commits' = 0, violated' = false }
+  action checkA = all { not(checkedA), commits == 0, checkedA' = true, checkedB' = checkedB, commits' = commits, violated' = violated }
+  action checkB = all { not(checkedB), commits == 0, checkedA' = checkedA, checkedB' = true, commits' = commits, violated' = violated }
+  action commitA = all { checkedA, commits' = commits + 1, violated' = (commits + 1 > 1), checkedA' = false, checkedB' = checkedB }
+  action commitB = all { checkedB, commits' = commits + 1, violated' = (commits + 1 > 1), checkedA' = checkedA, checkedB' = false }
+  action step = any { checkA, commitA }
+  action stepRace = any { checkA, checkB, commitA, commitB }
+  val safe = not(violated)
+  run positiveAtomicTest = init.then(checkA).then(commitA).then(all { assert(safe), checkedA' = checkedA, checkedB' = checkedB, commits' = commits, violated' = violated })
+  run raceCountermodelTest = init.then(checkA).then(checkB).then(commitA).then(commitB).then(all { assert(not(safe)), checkedA' = checkedA, checkedB' = checkedB, commits' = commits, violated' = violated })
+}
+"#;
+        let out = run_ephemeral_quint_overlay(src, Some("ToctouItf.qnt"), &ctx, None);
+        assert_eq!(out["passed"], json!(true), "overlay output: {out}");
+        assert_eq!(out["countermodelVerified"], json!(true));
+        assert_eq!(out["itfCounterexampleCaptured"], json!(true));
+        assert!(out["itfStepCount"].as_u64().unwrap_or(0) >= 4);
+        assert!(
+            out["itfTraceDigest"]
+                .as_str()
+                .is_some_and(|d| d.starts_with("sha256:") && d.len() == 71)
+        );
+    }
 }

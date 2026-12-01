@@ -164,10 +164,65 @@
       (why-matched := why)
       (ephemeral-overlay-rule := "For project-specific extensions use `// @quint-extends` + `// @countermodel` (MR05) or Lean `LeanPoo.ObjectContract.refine` in sidecar vault.")))
 
-(def (recommend-de-formal-models target-repo changed-paths)
-  (let* ((joined (string-join (cons target-repo changed-paths) " "))
+(def (recommend-de-formal-models target-repo changed-paths (open-edb-signals '()))
+  (let* ((joined (string-join (append (cons target-repo changed-paths) open-edb-signals) " "))
          (recs '())
          (add! (lambda (r) (set! recs (append recs (list r))))))
+    ;; ASP semantic-open-edb.v1 concurrency / TOCTOU / lock / reentry structural signals
+    (when (or (str-has? joined "toctou-check-mutate")
+              (str-has? joined "unsync-shared-mutation")
+              (str-has? joined "concurrent-entry")
+              (str-has? joined "race"))
+      (add! (mk-de-rec "mvcc-ssi-write-skew" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "ASP Open EDB check-then-act / write-skew concurrency hazard (MVCC/SSI)"))
+      (add! (mk-de-rec "durable-ai-context-ssi" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "Multi-agent ReadSet x WriteSet SSI conflict arbitration")))
+    (when (or (str-has? joined "holds-lock-across-await")
+              (str-has? joined "state-reentry")
+              (str-has? joined "deadlock")
+              (str-has? joined "arbitration"))
+      (add! (mk-de-rec "federated-arbitration-liveness" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B13 bounded retry, deadlock cycle latching & absorbing terminal phase"))
+      (add! (mk-de-rec "structured-cancellation" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "Parent-child quiescence, lock-across-await & lease fencing")))
+    ;; DE B14-B21 security defense pillars
+    (when (or (str-has? joined "supply_chain") (str-has? joined "supply-chain")
+              (str-has? joined "enclave") (str-has? joined "tee")
+              (str-has? joined "attestation"))
+      (add! (mk-de-rec "supply-chain-provenance" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B14 hermetic build, two-builder parity & dependency pinning"))
+      (add! (mk-de-rec "confidential-enclave-attestation" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B15 non-debug TEE quote, TCB floor & single-use nonce binding")))
+    (when (or (str-has? joined "key_rotation") (str-has? joined "shred")
+              (str-has? joined "post_quantum") (str-has? joined "pq")
+              (str-has? joined "zk_selective") (str-has? joined "disclosure"))
+      (add! (mk-de-rec "key-rotation-crypto-shredding" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B16 monotonic epoch rotation, AAD isolation & cryptographic erasure"))
+      (add! (mk-de-rec "post-quantum-crypto-agility" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B17 dual-leg hybrid verification, anti-downgrade & single-use OTS leaf"))
+      (add! (mk-de-rec "zk-selective-disclosure" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B18 zero secret over-disclosure, Sigma proof & single-use nullifier")))
+    (when (or (str-has? joined "geo_residency") (str-has? joined "sovereignty")
+              (str-has? joined "federated_org") (str-has? joined "treaty")
+              (str-has? joined "model_weight") (str-has? joined "inference"))
+      (add! (mk-de-rec "geo-residency-sovereignty" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B19 cross-border permit & inference geo-fencing"))
+      (add! (mk-de-rec "federated-org-reciprocity" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B20 ratified bilateral treaty, dual org countersig & dispute freeze"))
+      (add! (mk-de-rec "model-weight-inference-attestation" "quint"
+                       "@deterministic-engineering/quint-models"
+                       "B21 pinned weight Merkle root, allowlisted LoRA & deterministic sampling")))
     (when (or (str-has? joined "gitops") (str-has? joined "subprocess")
               (str-has? joined "sidecar") (str-has? joined "worktree"))
       (add! (mk-de-rec "GitopsSubprocessConfinementAndArgInjection" "lean4"
@@ -927,6 +982,7 @@
                (g2-findings := (.get diff-res g2-findings))
                (guard-probes := (opt-slot input 'guard-probes '()))
                (formal-models := merged-formal-models)
+               (repro-witnesses := (opt-slot input 'repro-witnesses '()))
                (pending-oracles := (append (opt-slot input 'pending-oracles '()) failed-checks))
                (coordinator-claimed-admit? := (and (opt-slot input 'coordinator-claimed-admit? #f) #t)))))
          (human-approved? (and (opt-slot input 'human-approved? #f) #t))
@@ -948,7 +1004,8 @@
                                 unique-fenced-world?
                                 human-approved?
                                 staged-clean?))
-         (recs (recommend-de-formal-models target-repo changed-paths))
+         (recs (recommend-de-formal-models
+                target-repo changed-paths (opt-slot input 'open-edb-signals '())))
          ;; Token-budgeted progressive self-discovery: emit full grammar/template on Turn 1
          ;; (`discover`), on any invalid plan/choice (`selfHealing`), or on `deep-spec`;
          ;; omit bulky grammar/template on Turn 2+ valid plans to save ~60% LLM tokens!
@@ -1015,6 +1072,10 @@
         (ascent-choice-solution := choice-sol)
         (plan-validation := plan-validation)
         (recommended-formal-models := recs)
+        (confirmed-repro-witnesses := (.get ascent-res confirmed-repro-witnesses))
+        (unconfirmed-repro-witnesses := (.get ascent-res unconfirmed-repro-witnesses))
+        (failed-repro-patches := (.get ascent-res failed-repro-patches))
+        (g2-dirty-repro-patches := (.get ascent-res g2-dirty-repro-patches))
         (dsl-grammar := (if emit-teaching-kit? +review-plan-dsl-grammar+ #f))
         (sexp-plan-template := (if emit-teaching-kit?
                                  (render-sexp-plan-template repo-hint base-ref target-repo changed-paths recs)
