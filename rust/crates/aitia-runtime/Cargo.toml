@@ -69,6 +69,11 @@ path = "tests/integration/agent_input.rs"
 required-features = ["linked-program"]
 
 [[test]]
+name = "repro_sandbox_live"
+path = "tests/integration/repro_sandbox_live.rs"
+required-features = ["linked-program"]
+
+[[test]]
 name = "sysml_model"
 path = "tests/integration/sysml_model.rs"
 required-features = ["sysml"]

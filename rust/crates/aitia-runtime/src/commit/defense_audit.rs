@@ -354,6 +354,61 @@ pub(crate) fn run_review_flow_step_json(
         }
     }
 
+    // Machine-execute optional deterministic repro witness specs inside isolated Git worktrees
+    // audited by Aitia's native Gerbil Scheme G2 engine, injecting the signed receipts into ASCENT.
+    let repro_specs: Vec<Value> = match req.get("reproWitnessSpecs") {
+        Some(Value::Array(arr)) => arr.clone(),
+        Some(Value::String(raw)) if !raw.trim().is_empty() => {
+            serde_json::from_str::<Vec<Value>>(raw)
+                .map_err(|e| err(format!("Invalid reproWitnessSpecs JSON array: {e}")))?
+        }
+        _ => Vec::new(),
+    };
+    let mut repro_sandbox_executions: Vec<Value> = Vec::with_capacity(repro_specs.len());
+    let live_itf_digest = overlay_exec
+        .as_ref()
+        .and_then(|e| e.get("itfTraceDigest"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let live_model_id = overlay_exec
+        .as_ref()
+        .and_then(|e| e.get("modelId"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    for mut spec in repro_specs {
+        if let Some(obj) = spec.as_object_mut() {
+            obj.insert("repo".to_owned(), json!(repo_hint));
+            obj.insert("baseRef".to_owned(), json!(base_ref));
+            obj.insert("contextDigest".to_owned(), json!(context_digest));
+            if let Some(vault) = req.get("vaultDir").and_then(Value::as_str)
+                && !obj.contains_key("vaultDir")
+            {
+                obj.insert("vaultDir".to_owned(), json!(vault));
+            }
+            if !obj.contains_key("itfTraceDigest")
+                && let Some(ref d) = live_itf_digest
+            {
+                obj.insert("itfTraceDigest".to_owned(), json!(d));
+            }
+            if !obj.contains_key("modelId")
+                && let Some(ref m) = live_model_id
+            {
+                obj.insert("modelId".to_owned(), json!(m));
+            }
+        }
+        let receipt = super::repro_sandbox::run_repro_witness_sandbox(&spec, session_opt)?;
+        repro_sandbox_executions.push(receipt.clone());
+        match payload
+            .get_mut("reproWitnesses")
+            .and_then(Value::as_array_mut)
+        {
+            Some(arr) => arr.push(receipt),
+            None => {
+                payload.insert("reproWitnesses".to_owned(), json!([receipt]));
+            }
+        }
+    }
+
     let req_str = serde_json::to_string(&Value::Object(payload))?;
     let raw_response = match session_opt {
         Some(session) => session
@@ -375,6 +430,12 @@ pub(crate) fn run_review_flow_step_json(
         }
         if let Some(exec) = lean_overlay_exec {
             obj.insert("leanOverlayExecution".to_owned(), exec);
+        }
+        if !repro_sandbox_executions.is_empty() {
+            obj.insert(
+                "reproSandboxExecutions".to_owned(),
+                json!(repro_sandbox_executions),
+            );
         }
         obj.insert("actionAuthorized".to_owned(), json!(false));
     }

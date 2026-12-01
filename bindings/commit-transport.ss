@@ -827,12 +827,13 @@
         model-id: (or (hash-get obj "modelId") "")
         context-digest: (or (hash-get obj "contextDigest") default-ctx)
         itf-trace-digest: (or (hash-get obj "itfTraceDigest") "")
+        machine-executed?: (not (eq? (hash-get obj "machineExecuted") #f))
         base-repro-failed?: (eq? (hash-get obj "baseReproFailed") #t)
         patch-repro-passed?: (eq? (hash-get obj "patchReproPassed") #t)
         patch-g2-findings: (or (hash-get obj "patchG2Findings") 0))
     (.o witness-id: "" model-id: "" context-digest: default-ctx
-        itf-trace-digest: "" base-repro-failed?: #f patch-repro-passed?: #f
-        patch-g2-findings: 0)))
+        itf-trace-digest: "" machine-executed?: #f base-repro-failed?: #f
+        patch-repro-passed?: #f patch-g2-findings: 0)))
 
 (def (extract-open-edb-signals input)
   (let ((raw (or (hash-get input "openEdbSignals")

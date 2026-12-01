@@ -587,7 +587,9 @@
                                (if (non-empty-string? raw) raw
                                    (string-append "repro-witness-" (number->string idx)))))
                         (w-ctx (opt-slot w 'context-digest context-digest))
-                        (itf-ok? (and (sha256-digest? (opt-slot w 'itf-trace-digest ""))
+                        (machine-ok? (not (eq? (opt-slot w 'machine-executed? #t) #f)))
+                        (itf-ok? (and machine-ok?
+                                      (sha256-digest? (opt-slot w 'itf-trace-digest ""))
                                       (equal? w-ctx context-digest)))
                         (base-fail? (and (opt-slot w 'base-repro-failed? #f) #t))
                         (patch-pass? (and (opt-slot w 'patch-repro-passed? #f) #t))

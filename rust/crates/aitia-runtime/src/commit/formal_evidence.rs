@@ -187,6 +187,16 @@ pub(crate) fn verify_formal_evidence(
                 .as_str()
                 .filter(|s| !s.trim().is_empty())
                 .ok_or_else(|| err(format!("Repro witness `{wid}` missing reproCommand")))?;
+            if witness["machineExecuted"].as_bool() == Some(false) {
+                return Err(err(format!(
+                    "Self-reported repro witness `{wid}` rejected: machineExecuted must not be false"
+                )));
+            }
+            if witness["machineExecuted"].as_bool() == Some(true)
+                && let Some(wd) = witness.get("witnessDigest").and_then(Value::as_str)
+            {
+                require_sha256(wd, "reproWitness.witnessDigest")?;
+            }
             if witness["baseReproFailed"].as_bool() != Some(true) {
                 return Err(err(format!(
                     "Unconfirmed repro witness `{wid}` rejected: baseReproFailed must be true (zero false positives)"
@@ -1212,6 +1222,10 @@ mod tests {
         let mut stale = base_formal_payload(&ctx);
         stale["reproWitnesses"][0]["contextDigest"] = json!(hex64('9'));
         assert!(verify_formal_evidence(&stale, &ctx).is_err());
+
+        let mut self_reported = base_formal_payload(&ctx);
+        self_reported["reproWitnesses"][0]["machineExecuted"] = json!(false);
+        assert!(verify_formal_evidence(&self_reported, &ctx).is_err());
     }
 
     #[test]

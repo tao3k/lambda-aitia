@@ -290,6 +290,10 @@ fn dispatch_rpc(
                 .ok_or_else(|| err("Missing expectedContextDigest"))?;
             formal_evidence::verify_de_formal_evidence_json(fe, ctx)
         })(),
+        "RunReproWitness" => (|| {
+            let receipt = super::repro_sandbox::run_repro_witness_sandbox(&req, Some(session))?;
+            Ok(serde_json::to_string(&receipt)?)
+        })(),
         "BuildNasaSidecarReceipt" => (|| {
             let spec_json = match req.get("specJson").and_then(Value::as_str) {
                 Some(s) => s.to_owned(),

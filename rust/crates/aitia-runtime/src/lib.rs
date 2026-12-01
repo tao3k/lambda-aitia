@@ -54,6 +54,8 @@ pub use commit::merkle::{
     verify_repo_merkle_proof, verify_repo_merkle_proof_json,
 };
 #[cfg(feature = "linked-program")]
+pub use commit::repro_sandbox::run_repro_witness_sandbox_json;
+#[cfg(feature = "linked-program")]
 pub use commit::sidecar::{
     assess_sidecar_audit_ascent_json, build_nasa_sidecar_receipt_json,
     capture_detached_audit_context_json, verify_ai_audit_and_conversation_json,
