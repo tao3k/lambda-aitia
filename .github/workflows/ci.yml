@@ -152,6 +152,9 @@ jobs:
             gerbil env gerbil interactive packages/automation/runtime-dependencies.ss
             cd core
             gerbil env gerbil interactive ../packages/automation/runtime-dependencies.ss
+            if [ -x "$GERBIL_PATH/pkg/github.com/tao3k/gerbil-poo/testing/build.ss" ]; then
+              (cd "$GERBIL_PATH/pkg/github.com/tao3k/gerbil-poo" && GERBIL_LOADPATH="$GERBIL_PATH/lib" ./testing/build.ss compile)
+            fi
           '
 
       - name: Save Gerbil package dependencies
