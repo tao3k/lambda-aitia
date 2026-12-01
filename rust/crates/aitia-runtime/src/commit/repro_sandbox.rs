@@ -825,14 +825,29 @@ pub(crate) const TRACE_CONFORMANCE_RECEIPT_SCHEMA: &str =
 /// Parses `@TRACE {json}` NDJSON lines emitted by an isolated runtime trace probe
 /// and validates state-variable conformance against `required_keys` and optional
 /// Quint overlay ITF state variables (`overlay_vars`). Pure & deterministic.
-pub(crate) fn evaluate_runtime_ndjson_trace(
+pub(crate) struct RuntimeTraceEvaluation {
+    event_count: usize,
+    distinct_state_count: usize,
+    state_transition_count: usize,
+    observed_keys: Vec<String>,
+    mutated_keys: Vec<String>,
+    missing_required: Vec<String>,
+    covered_overlay_vars: Vec<String>,
+    degenerate_constant_trace: bool,
+    trace_digest: String,
+    conformance_ok: bool,
+    diagnostic: Option<String>,
+}
+
+fn evaluate_runtime_ndjson_trace(
     output: &str,
     required_keys: &[String],
     overlay_vars: &[String],
     min_steps: usize,
-) -> (usize, Vec<String>, Vec<String>, Vec<String>, String, bool) {
+) -> RuntimeTraceEvaluation {
     let mut events: Vec<serde_json::Map<String, Value>> = Vec::new();
     let mut observed_keys = std::collections::BTreeSet::new();
+    let mut distinct_states = std::collections::BTreeSet::new();
     let mut canonical_lines = Vec::new();
     for line in output.lines() {
         if let Some((_, raw_json)) = line.split_once("@TRACE ") {
@@ -842,12 +857,31 @@ pub(crate) fn evaluate_runtime_ndjson_trace(
                     observed_keys.insert(k.clone());
                 }
                 if let Ok(canon) = serde_json::to_string(&Value::Object(map.clone())) {
+                    distinct_states.insert(canon.clone());
                     canonical_lines.push(canon);
                 }
                 events.push(map);
             }
         }
     }
+
+    // Count real consecutive state transitions and track every state key whose
+    // runtime value actually mutated across steps (P4-T1 Anti-Constant-State Gate).
+    let mut state_transition_count: usize = 0;
+    let mut mutated_keys_set = std::collections::BTreeSet::new();
+    for pair in events.windows(2) {
+        let prev = &pair[0];
+        let curr = &pair[1];
+        if prev != curr {
+            state_transition_count += 1;
+            for k in prev.keys().chain(curr.keys()) {
+                if prev.get(k) != curr.get(k) {
+                    mutated_keys_set.insert(k.clone());
+                }
+            }
+        }
+    }
+
     let missing_required: Vec<String> = required_keys
         .iter()
         .filter(|k| !observed_keys.contains(*k))
@@ -859,15 +893,41 @@ pub(crate) fn evaluate_runtime_ndjson_trace(
         .cloned()
         .collect();
     let trace_digest = crate::source_tree::sha256(canonical_lines.join("\n").as_bytes());
-    let conformance_ok = events.len() >= min_steps && missing_required.is_empty();
-    (
-        events.len(),
-        observed_keys.into_iter().collect(),
+    let degenerate_constant_trace = events.len() >= 2 && state_transition_count == 0;
+    let transition_required_ok = min_steps < 2 || (state_transition_count >= 1 && !mutated_keys_set.is_empty());
+    let conformance_ok =
+        events.len() >= min_steps && missing_required.is_empty() && transition_required_ok;
+    let diagnostic = if degenerate_constant_trace {
+        Some(
+            "P4-T1 fail-closed: runtime @TRACE probe emitted identical constant states (stateTransitionCount == 0, mutatedStateKeys == []); emit at least one real state transition exercising the system under test."
+                .to_owned(),
+        )
+    } else if !missing_required.is_empty() {
+        Some(format!(
+            "Runtime @TRACE probe missing required state keys: {:?}",
+            missing_required
+        ))
+    } else if events.len() < min_steps {
+        Some(format!(
+            "Runtime @TRACE probe emitted {} events, fewer than minTraceSteps={min_steps}",
+            events.len()
+        ))
+    } else {
+        None
+    };
+    RuntimeTraceEvaluation {
+        event_count: events.len(),
+        distinct_state_count: distinct_states.len(),
+        state_transition_count,
+        observed_keys: observed_keys.into_iter().collect(),
+        mutated_keys: mutated_keys_set.into_iter().collect(),
         missing_required,
         covered_overlay_vars,
+        degenerate_constant_trace,
         trace_digest,
         conformance_ok,
-    )
+        diagnostic,
+    }
 }
 
 /// Executes an ephemeral runtime trace probe strictly inside an isolated detached
@@ -953,20 +1013,13 @@ pub(crate) fn run_trace_conformance_sandbox(
 
     let run = run_bounded_sandbox_cmd(&argv, trace_wt.path(), Duration::from_secs(timeout_secs))?;
     let probe_passed = run.exit_code == Some(0) && !run.timed_out;
-    let (
-        event_count,
-        observed_keys,
-        missing_required,
-        covered_overlay_vars,
-        trace_digest,
-        schema_conforms,
-    ) = evaluate_runtime_ndjson_trace(
+    let eval = evaluate_runtime_ndjson_trace(
         &run.output_excerpt,
         &required_keys,
         overlay_vars,
         min_steps,
     );
-    let conformance_verified = probe_passed && schema_conforms;
+    let conformance_verified = probe_passed && eval.conformance_ok;
 
     Ok(json!({
         "schema": TRACE_CONFORMANCE_RECEIPT_SCHEMA,
@@ -982,13 +1035,18 @@ pub(crate) fn run_trace_conformance_sandbox(
         "probeExitCode": run.exit_code,
         "probeTimedOut": run.timed_out,
         "probePassed": probe_passed,
-        "traceEventCount": event_count,
+        "traceEventCount": eval.event_count,
+        "distinctStateCount": eval.distinct_state_count,
+        "stateTransitionCount": eval.state_transition_count,
+        "degenerateConstantTrace": eval.degenerate_constant_trace,
         "minTraceSteps": min_steps,
-        "observedStateKeys": observed_keys,
-        "missingRequiredKeys": missing_required,
-        "overlayVarCoverage": covered_overlay_vars,
-        "traceDigest": trace_digest,
+        "observedStateKeys": eval.observed_keys,
+        "mutatedStateKeys": eval.mutated_keys,
+        "missingRequiredKeys": eval.missing_required,
+        "overlayVarCoverage": eval.covered_overlay_vars,
+        "traceDigest": eval.trace_digest,
         "conformanceVerified": conformance_verified,
+        "diagnostic": eval.diagnostic,
         "outputExcerpt": run.output_excerpt,
         "actionAuthorized": false,
     }))
@@ -1041,20 +1099,40 @@ test result: ok
 ";
         let req = vec!["activeEpoch".to_owned(), "errCount".to_owned()];
         let ov_vars = vec!["activeEpoch".to_owned(), "appliedEpoch".to_owned()];
-        let (cnt, obs, missing, covered, digest, ok) =
-            evaluate_runtime_ndjson_trace(log, &req, &ov_vars, 2);
-        assert!(ok);
-        assert_eq!(cnt, 2);
-        assert!(missing.is_empty());
-        assert_eq!(obs.len(), 3);
-        assert_eq!(covered.len(), 2);
-        assert!(digest.starts_with("sha256:"));
+        let eval = evaluate_runtime_ndjson_trace(log, &req, &ov_vars, 2);
+        assert!(eval.conformance_ok);
+        assert_eq!(eval.event_count, 2);
+        assert_eq!(eval.distinct_state_count, 2);
+        assert_eq!(eval.state_transition_count, 1);
+        assert!(!eval.degenerate_constant_trace);
+        assert!(eval.missing_required.is_empty());
+        assert_eq!(eval.observed_keys.len(), 3);
+        assert_eq!(eval.mutated_keys.len(), 3);
+        assert_eq!(eval.covered_overlay_vars.len(), 2);
+        assert!(eval.trace_digest.starts_with("sha256:"));
 
         let req_missing = vec!["nonExistentStateVar".to_owned()];
-        let (_, _, missing2, _, _, ok2) =
-            evaluate_runtime_ndjson_trace(log, &req_missing, &ov_vars, 2);
-        assert!(!ok2);
-        assert_eq!(missing2, vec!["nonExistentStateVar".to_owned()]);
+        let eval2 = evaluate_runtime_ndjson_trace(log, &req_missing, &ov_vars, 2);
+        assert!(!eval2.conformance_ok);
+        assert_eq!(eval2.missing_required, vec!["nonExistentStateVar".to_owned()]);
+
+        // P4-T1 Anti-Constant-State Gate: identical repeated snapshots MUST fail closed!
+        let constant_log = "\
+@TRACE {\"activeEpoch\": 0, \"appliedEpoch\": 0, \"errCount\": 0}
+@TRACE {\"activeEpoch\": 0, \"appliedEpoch\": 0, \"errCount\": 0}
+";
+        let eval_const = evaluate_runtime_ndjson_trace(constant_log, &req, &ov_vars, 2);
+        assert!(!eval_const.conformance_ok);
+        assert!(eval_const.degenerate_constant_trace);
+        assert_eq!(eval_const.state_transition_count, 0);
+        assert_eq!(eval_const.distinct_state_count, 1);
+        assert!(eval_const.mutated_keys.is_empty());
+        assert!(
+            eval_const
+                .diagnostic
+                .as_deref()
+                .is_some_and(|d| d.contains("P4-T1"))
+        );
     }
 
     #[cfg(unix)]
