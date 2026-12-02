@@ -222,6 +222,26 @@ fn collect_nono_readonly_toolchain_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+fn collect_worktree_readonly_dep_dirs(cwd: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let nm = cwd.join("node_modules");
+    if nm
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+        && let Ok(canon) = fs::canonicalize(&nm)
+        && canon.is_dir()
+    {
+        dirs.push(canon.clone());
+        if let Some(parent) = canon.parent() {
+            let pnpm_store = parent.join(".pnpm-store");
+            if pnpm_store.is_dir() {
+                dirs.push(pnpm_store);
+            }
+        }
+    }
+    dirs
+}
+
 fn drain_pipe_bounded<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
     let mut captured = Vec::new();
     let mut buf = [0u8; 8192];
@@ -314,6 +334,9 @@ pub(super) fn run_bounded_sandbox_cmd(
         }
         for ro_dir in collect_nono_readonly_toolchain_dirs() {
             c.arg("--read").arg(ro_dir);
+        }
+        for ro_dep in collect_worktree_readonly_dep_dirs(cwd) {
+            c.arg("--read").arg(ro_dep);
         }
         c.arg("--").arg(&argv[0]).args(&argv[1..]);
         (c, "nono-kernel-block-net", true)

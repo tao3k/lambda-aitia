@@ -332,6 +332,14 @@ pub(crate) fn run_repro_witness_sandbox(
         "witnessDigest": witness_digest,
         "actionAuthorized": false,
     });
+    if let Some(obj) = receipt.as_object_mut()
+        && let Some((_, ref f_res)) = functional_run
+    {
+        obj.insert(
+            "functionalOutputExcerpt".to_owned(),
+            json!(f_res.output_excerpt),
+        );
+    }
 
     if let Some(vault_raw) = req
         .get("vaultDir")

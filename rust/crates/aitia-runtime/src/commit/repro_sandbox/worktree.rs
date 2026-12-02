@@ -47,6 +47,8 @@ impl IsolatedWorktreeGuard {
                 stderr.trim()
             )));
         }
+        #[cfg(unix)]
+        mount_readonly_node_modules_link(repo_dir, &worktree_dir);
         Ok(Self {
             repo_dir: repo_dir.to_path_buf(),
             worktree_dir,
@@ -58,8 +60,33 @@ impl IsolatedWorktreeGuard {
     }
 }
 
+#[cfg(unix)]
+fn mount_readonly_node_modules_link(repo_dir: &Path, worktree_dir: &Path) {
+    let src = repo_dir.join("node_modules");
+    let dst = worktree_dir.join("node_modules");
+    if dst.exists() || dst.symlink_metadata().is_ok() {
+        return;
+    }
+    let Ok(meta) = fs::symlink_metadata(&src) else {
+        return;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return;
+    }
+    if let Ok(canon) = fs::canonicalize(&src) {
+        let _ = std::os::unix::fs::symlink(&canon, &dst);
+    }
+}
+
 impl Drop for IsolatedWorktreeGuard {
     fn drop(&mut self) {
+        let nm_link = self.worktree_dir.join("node_modules");
+        if nm_link
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+        {
+            let _ = fs::remove_file(&nm_link);
+        }
         let _ = sanitized_git_command(&self.repo_dir)
             .args([
                 "worktree",
