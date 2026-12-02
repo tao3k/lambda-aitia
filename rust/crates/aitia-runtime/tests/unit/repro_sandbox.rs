@@ -27,6 +27,18 @@ fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
     assert!(
         parse_allowlisted_repro_argv(&json!({"reproCommand": ["gxi", "repro_test.ss"]})).is_ok()
     );
+    assert!(
+        parse_allowlisted_repro_argv(&json!({
+            "reproCommand": ["cc-test", "-fsanitize=address,undefined", "-I.", "cJSON.c", "tests/aitia_repro.c"]
+        }))
+        .is_ok()
+    );
+    assert!(
+        parse_allowlisted_repro_argv(&json!({
+            "reproCommand": ["c++-test", "-std=c++17", "-I", "include", "tests/repro.cpp"]
+        }))
+        .is_ok()
+    );
 
     for bad in [
         json!({"reproCommand": "sh -c 'exit 1'"}),
@@ -37,6 +49,11 @@ fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
         json!({"reproCommand": ["/tmp/evil/cargo", "test"]}),
         json!({"reproCommand": ["./go", "test", "./..."]}),
         json!({"reproCommand": ["../pytest"]}),
+        json!({"reproCommand": ["cc-test", "-o", "/tmp/evil", "a.c"]}),
+        json!({"reproCommand": ["cc-test", "-I/etc", "a.c"]}),
+        json!({"reproCommand": ["cc-test", "../escape.c"]}),
+        json!({"reproCommand": ["cc-test", "not_c.py"]}),
+        json!({"reproCommand": ["cc-test", "-fsanitize=address"]}),
     ] {
         assert!(
             parse_allowlisted_repro_argv(&bad).is_err(),

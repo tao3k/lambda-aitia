@@ -16,6 +16,10 @@ use serde_json::Value;
 
 use crate::commit::{Result, err};
 
+use super::c_runner::{
+    C_SANITIZER_ENV, c_compiler_for_runner, is_c_test_runner, validate_c_test_argv,
+};
+
 pub(super) const MAX_REPRO_OUTPUT_BYTES: usize = 8 * 1024;
 const MAX_SANDBOX_STREAM_CAPTURE_BYTES: usize = 256 * 1024;
 
@@ -68,6 +72,10 @@ pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>,
         "bun" => matches!(sub, Some("test")),
         "pytest" => true,
         "ctest" => true,
+        "cc-test" | "c++-test" => {
+            validate_c_test_argv(&argv)?;
+            true
+        }
         "zig" => matches!(sub, Some("test") | Some("build")),
         "gxi" => {
             sub.is_some_and(|s| s.ends_with(".ss"))
@@ -77,7 +85,7 @@ pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>,
     };
     if !admitted {
         return Err(err(format!(
-            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, pytest, bun test, ctest, zig test)",
+            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, pytest, bun test, ctest, cc-test, c++-test, zig test)",
             argv.join(" ")
         )));
     }
@@ -132,11 +140,15 @@ pub(super) fn classify_concurrency_oracle(argv: &[String]) -> ConcurrencyOracleM
             repeat_count = Some(n);
         }
     }
-    let race_detector_enabled = has_go_race || has_rust_loom_shuttle;
+    let has_c_sanitizer = is_c_test_runner(bin)
+        && argv.iter().any(|t| t.starts_with("-fsanitize="));
+    let race_detector_enabled = has_go_race || has_rust_loom_shuttle || has_c_sanitizer;
     let kind = if has_go_race {
         "go-race"
     } else if has_rust_loom_shuttle {
         "rust-loom-shuttle"
+    } else if has_c_sanitizer {
+        "c-sanitizer"
     } else if repeat_count.is_some_and(|n| n >= 2) {
         "stress-repeat"
     } else {
@@ -152,6 +164,8 @@ pub(super) fn classify_concurrency_oracle(argv: &[String]) -> ConcurrencyOracleM
 pub(super) fn detect_race_signature(output: &str) -> bool {
     output.contains("WARNING: DATA RACE")
         || output.contains("ThreadSanitizer")
+        || output.contains("AddressSanitizer")
+        || output.contains("UndefinedBehaviorSanitizer")
         || output.contains("race detected during execution")
         || output.contains("loom::")
         || output.contains("shuttle::")
@@ -203,6 +217,7 @@ fn collect_nono_readonly_toolchain_dirs() -> Vec<PathBuf> {
         "/opt/homebrew",
         "/usr/local",
         "/Library/Developer",
+        "/Applications/Xcode.app",
     ] {
         push_unique(PathBuf::from(fixed));
     }
@@ -359,6 +374,49 @@ pub(super) fn run_bounded_sandbox_cmd(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<CommandOutcome> {
+    if let Some(bin) = argv.first().map(String::as_str)
+        && is_c_test_runner(bin)
+    {
+        validate_c_test_argv(argv)?;
+        let build_dir = tempfile::Builder::new()
+            .prefix("aitia-ctest-bin-")
+            .tempdir()
+            .map_err(|e| err(format!("failed creating C test build dir: {e}")))?;
+        let bin_path = build_dir.path().join("aitia_c_test_bin");
+        let mut compile_argv: Vec<String> = Vec::with_capacity(argv.len() + 3);
+        compile_argv.push(c_compiler_for_runner(bin).to_owned());
+        compile_argv.extend(argv[1..].iter().cloned());
+        compile_argv.push("-o".to_owned());
+        compile_argv.push(bin_path.to_string_lossy().into_owned());
+        let started = Instant::now();
+        let compile_out =
+            run_bounded_sandbox_cmd_inner(&compile_argv, cwd, timeout, Some(build_dir.path()), &[])?;
+        if compile_out.timed_out || compile_out.exit_code != Some(0) {
+            return Ok(compile_out);
+        }
+        let remaining = timeout
+            .checked_sub(started.elapsed())
+            .unwrap_or_else(|| Duration::from_secs(1))
+            .max(Duration::from_secs(1));
+        let exec_argv = vec![bin_path.to_string_lossy().into_owned()];
+        return run_bounded_sandbox_cmd_inner(
+            &exec_argv,
+            cwd,
+            remaining,
+            Some(build_dir.path()),
+            C_SANITIZER_ENV,
+        );
+    }
+    run_bounded_sandbox_cmd_inner(argv, cwd, timeout, None, &[])
+}
+
+fn run_bounded_sandbox_cmd_inner(
+    argv: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    extra_allow_dir: Option<&Path>,
+    extra_env: &[(&str, &str)],
+) -> Result<CommandOutcome> {
     let require_nono = std::env::var("AITIA_REQUIRE_NONO").as_deref() == Ok("1");
     let nono_bin = resolve_nono_binary();
     if require_nono && nono_bin.is_none() {
@@ -389,6 +447,9 @@ pub(super) fn run_bounded_sandbox_cmd(
             .arg(sandbox_tmp.path());
         if let Some(ref cache_root) = warm_cache_root {
             c.arg("--allow").arg(cache_root);
+        }
+        if let Some(extra_dir) = extra_allow_dir {
+            c.arg("--allow").arg(extra_dir);
         }
         for ro_dir in collect_nono_readonly_toolchain_dirs() {
             c.arg("--read").arg(ro_dir);
@@ -427,6 +488,9 @@ pub(super) fn run_bounded_sandbox_cmd(
         && let Some(pypath) = build_worktree_pythonpath(cwd)
     {
         cmd.env("PYTHONPATH", pypath);
+    }
+    for (k, v) in extra_env {
+        cmd.env(k, v);
     }
     #[cfg(unix)]
     {

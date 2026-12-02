@@ -6,6 +6,7 @@
 
 #![forbid(unsafe_code)]
 
+mod c_runner;
 mod command;
 mod repro_witness;
 mod trace_conformance;
