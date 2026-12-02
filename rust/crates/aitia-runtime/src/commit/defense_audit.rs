@@ -439,17 +439,29 @@ pub(crate) fn run_review_flow_step_json(
         }
         _ => Vec::new(),
     };
-    let live_overlay_vars: Vec<String> = overlay_exec
+    let live_overlay_vars: Vec<String> = match overlay_exec
         .as_ref()
         .and_then(|e| e.get("itfVars"))
         .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    {
+        Some(arr) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        None => Vec::new(),
+    };
+    let live_itf_states: Vec<serde_json::Map<String, Value>> = match overlay_exec
+        .as_ref()
+        .and_then(|e| e.get("itfNormalizedStates"))
+        .and_then(Value::as_array)
+    {
+        Some(arr) => arr
+            .iter()
+            .filter_map(|v| v.as_object().cloned())
+            .collect(),
+        None => Vec::new(),
+    };
     let mut trace_conformance_executions: Vec<Value> = Vec::with_capacity(trace_specs.len());
     for mut spec in trace_specs {
         if let Some(obj) = spec.as_object_mut() {
@@ -462,8 +474,11 @@ pub(crate) fn run_review_flow_step_json(
                 obj.insert("modelId".to_owned(), json!(m));
             }
         }
-        let receipt =
-            super::repro_sandbox::run_trace_conformance_sandbox(&spec, &live_overlay_vars)?;
+        let receipt = super::repro_sandbox::run_trace_conformance_sandbox(
+            &spec,
+            &live_overlay_vars,
+            &live_itf_states,
+        )?;
         trace_conformance_executions.push(receipt);
     }
 

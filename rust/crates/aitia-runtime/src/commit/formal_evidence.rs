@@ -728,6 +728,100 @@ fn extract_countermodel_itf_spec(source: &str) -> Option<(String, String, u32)> 
     Some((step_action?, invariant?, max_steps))
 }
 
+const MAX_NORMALIZED_ITF_STATES: usize = 64;
+
+fn normalize_itf_value(val: &Value) -> Value {
+    match val {
+        Value::Object(map) => {
+            if map.len() == 1 {
+                if let Some(Value::String(raw_int)) = map.get("#bigint") {
+                    if let Ok(n) = raw_int.parse::<i64>() {
+                        return Value::Number(n.into());
+                    }
+                    if let Ok(n) = raw_int.parse::<u64>() {
+                        return Value::Number(n.into());
+                    }
+                    return Value::String(raw_int.clone());
+                }
+                if let Some(Value::Array(items)) = map.get("#tup") {
+                    return Value::Array(items.iter().map(normalize_itf_value).collect());
+                }
+                if let Some(Value::Array(items)) = map.get("#set") {
+                    let mut normalized: Vec<Value> =
+                        items.iter().map(normalize_itf_value).collect();
+                    normalized.sort_by_cached_key(|v| match serde_json::to_string(v) {
+                        Ok(s) => s,
+                        Err(_) => String::new(),
+                    });
+                    return Value::Array(normalized);
+                }
+                if let Some(Value::Array(pairs)) = map.get("#map") {
+                    let mut out_obj = serde_json::Map::new();
+                    let mut all_scalar_keys = true;
+                    for pair in pairs {
+                        if let Some(arr) = pair.as_array()
+                            && arr.len() == 2
+                        {
+                            let k_norm = normalize_itf_value(&arr[0]);
+                            let v_norm = normalize_itf_value(&arr[1]);
+                            let key_str = match k_norm {
+                                Value::String(s) => Some(s),
+                                Value::Number(n) => Some(n.to_string()),
+                                Value::Bool(b) => Some(b.to_string()),
+                                _ => None,
+                            };
+                            if let Some(ks) = key_str {
+                                out_obj.insert(ks, v_norm);
+                            } else {
+                                all_scalar_keys = false;
+                                break;
+                            }
+                        } else {
+                            all_scalar_keys = false;
+                            break;
+                        }
+                    }
+                    if all_scalar_keys {
+                        return Value::Object(out_obj);
+                    }
+                    return Value::Array(pairs.iter().map(normalize_itf_value).collect());
+                }
+            }
+            let mut out = serde_json::Map::new();
+            for (k, v) in map {
+                if k == "#meta" {
+                    continue;
+                }
+                out.insert(k.clone(), normalize_itf_value(v));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(normalize_itf_value).collect()),
+        other => other.clone(),
+    }
+}
+
+fn extract_normalized_itf_states(states: &[Value]) -> Vec<Value> {
+    states
+        .iter()
+        .take(MAX_NORMALIZED_ITF_STATES)
+        .filter_map(|st| {
+            let Value::Object(_) = st else {
+                return None;
+            };
+            Some(normalize_itf_value(st))
+        })
+        .collect()
+}
+
+struct CapturedQuintItf {
+    step_count: usize,
+    vars: Vec<String>,
+    normalized_states: Vec<Value>,
+    digest: String,
+    raw_json: String,
+}
+
 fn capture_quint_countermodel_itf(
     quint_bin: &Path,
     qnt_str: &str,
@@ -735,7 +829,7 @@ fn capture_quint_countermodel_itf(
     step_action: &str,
     invariant: &str,
     max_steps: u32,
-) -> Option<(usize, Vec<String>, String, String)> {
+) -> Option<CapturedQuintItf> {
     let itf_path = vault_dir.join("countermodel.itf.json");
     let itf_arg = format!("--out-itf={}", itf_path.to_string_lossy());
     let step_arg = format!("--step={step_action}");
@@ -766,18 +860,23 @@ fn capture_quint_countermodel_itf(
     if states.is_empty() {
         return None;
     }
-    let vars: Vec<String> = parsed
-        .get("vars")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect()
-        })
-        .unwrap_or_default();
+    let vars: Vec<String> = match parsed.get("vars").and_then(Value::as_array) {
+        Some(arr) => arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect(),
+        None => Vec::new(),
+    };
+    let normalized_states = extract_normalized_itf_states(states);
     let digest = crate::source_tree::sha256(raw.as_bytes());
-    Some((states.len(), vars, digest, raw))
+    Some(CapturedQuintItf {
+        step_count: states.len(),
+        vars,
+        normalized_states,
+        digest,
+        raw_json: raw,
+    })
 }
 
 fn extract_quint_declared_vars(source: &str) -> Vec<String> {
@@ -1057,7 +1156,10 @@ pub(crate) fn run_ephemeral_quint_overlay(
     };
     let itf_vars: Vec<String> = itf_capture
         .as_ref()
-        .map_or_else(Vec::new, |(_, v, _, _)| v.clone());
+        .map_or_else(Vec::new, |c| c.vars.clone());
+    let itf_normalized_states: Vec<Value> = itf_capture
+        .as_ref()
+        .map_or_else(Vec::new, |c| c.normalized_states.clone());
     let (
         overlay_declared_vars,
         overlay_vars_exercised_in_itf,
@@ -1090,13 +1192,14 @@ pub(crate) fn run_ephemeral_quint_overlay(
         "countermodelTestFound": cm_test_found,
         "countermodelVerified": cm_verified,
         "itfCounterexampleCaptured": itf_capture.is_some(),
-        "itfStepCount": itf_capture.as_ref().map_or(0, |(n, _, _, _)| *n),
+        "itfStepCount": itf_capture.as_ref().map_or(0, |c| c.step_count),
         "itfVars": itf_vars,
+        "itfNormalizedStates": itf_normalized_states,
         "overlayDeclaredVars": overlay_declared_vars,
         "overlayVarsExercisedInItf": overlay_vars_exercised_in_itf,
         "shadowImportOnlyCounterexample": shadow_import_only_counterexample,
         "shadowImportWarning": shadow_import_warning,
-        "itfTraceDigest": itf_capture.as_ref().map(|(_, _, d, _)| d.clone()),
+        "itfTraceDigest": itf_capture.as_ref().map(|c| c.digest.clone()),
         "passed": passed,
         "resolverDigest": resolver_digest,
         "contextDigest": context_digest,
@@ -1115,9 +1218,9 @@ pub(crate) fn run_ephemeral_quint_overlay(
                 if let Some(obj) = out.as_object_mut() {
                     obj.insert("archivedOverlayPath".to_owned(), json!(archived_overlay));
                     obj.insert("archivedReceiptPath".to_owned(), json!(archived_receipt));
-                    if let Some((_, _, _, ref itf_raw)) = itf_capture {
+                    if let Some(ref cap) = itf_capture {
                         let itf_out_path = vault_path.join(format!("{model_id}.itf.json"));
-                        if fs::write(&itf_out_path, itf_raw).is_ok() {
+                        if fs::write(&itf_out_path, &cap.raw_json).is_ok() {
                             obj.insert(
                                 "archivedItfPath".to_owned(),
                                 json!(itf_out_path.to_string_lossy()),
@@ -1744,5 +1847,29 @@ module sandbox_overlay {
         assert_eq!(exercised2, vec!["childAlive".to_owned()]);
         assert!(!shadow_only2);
         assert!(warn2.is_none());
+    }
+
+    #[test]
+    fn normalize_itf_value_decodes_quint_bigint_records_sets_maps_and_strips_meta() {
+        let raw_states = vec![json!({
+            "#meta": { "index": 0 },
+            "h": {
+                "activeEpoch": { "#bigint": "2" },
+                "pendingSlots": { "#bigint": "3" },
+                "ready": true
+            },
+            "tags": { "#set": ["b", "a"] },
+            "pair": { "#tup": [{ "#bigint": "1" }, "ok"] },
+            "counts": { "#map": [[{ "#bigint": "7" }, { "#bigint": "9" }]] }
+        })];
+        let norm = extract_normalized_itf_states(&raw_states);
+        assert_eq!(norm.len(), 1);
+        assert!(norm[0].get("#meta").is_none());
+        assert_eq!(norm[0]["h"]["activeEpoch"], json!(2));
+        assert_eq!(norm[0]["h"]["pendingSlots"], json!(3));
+        assert_eq!(norm[0]["h"]["ready"], json!(true));
+        assert_eq!(norm[0]["tags"], json!(["a", "b"]));
+        assert_eq!(norm[0]["pair"], json!([1, "ok"]));
+        assert_eq!(norm[0]["counts"], json!({ "7": 9 }));
     }
 }
