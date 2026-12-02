@@ -18,7 +18,7 @@ use super::worktree::{
 };
 
 const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
-const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 60;
 const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
 
 pub(crate) const TRACE_CONFORMANCE_RECEIPT_SCHEMA: &str =

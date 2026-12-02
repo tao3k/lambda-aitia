@@ -127,6 +127,55 @@ fn extract_sexp_clause_str(sexp: &str, clause: &str) -> Option<String> {
     }
 }
 
+fn merge_validated_focus_paths(
+    req: &Value,
+    repo_dir: &Path,
+    changed_paths: &mut std::collections::BTreeSet<String>,
+) -> Result<Vec<String>> {
+    let Some(raw_arr) = req.get("focusPaths").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    if raw_arr.len() > 64 {
+        return Err(err("focusPaths exceeds 64-path safety bound"));
+    }
+    let repo_canon = std::fs::canonicalize(repo_dir)
+        .map_err(|e| err(format!("failed canonicalizing repo for focusPaths: {e}")))?;
+    let mut accepted = Vec::with_capacity(raw_arr.len());
+    for item in raw_arr {
+        let raw = item
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| err("focusPaths entries must be non-empty strings"))?;
+        if raw.starts_with('/') || raw.contains('\\') || raw.contains("..") {
+            return Err(err(format!(
+                "Refused unsafe focusPath `{raw}` (must be repo-relative without traversal)"
+            )));
+        }
+        let full = repo_dir.join(raw);
+        let meta = std::fs::symlink_metadata(&full).map_err(|_| {
+            err(format!(
+                "Refused focusPath `{raw}`: path does not exist inside target repo"
+            ))
+        })?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(err(format!(
+                "Refused focusPath `{raw}`: must be a regular non-symlink file"
+            )));
+        }
+        let canon = std::fs::canonicalize(&full)
+            .map_err(|e| err(format!("failed canonicalizing focusPath `{raw}`: {e}")))?;
+        if !canon.starts_with(&repo_canon) {
+            return Err(err(format!(
+                "Refused focusPath `{raw}`: escapes target repository root"
+            )));
+        }
+        changed_paths.insert(raw.to_owned());
+        accepted.push(raw.to_owned());
+    }
+    Ok(accepted)
+}
+
 /// Single-entry progressive FunFlow Choice review step (`aitia review` / gRPC `StepReview`).
 ///
 /// Observes the repository natively via `gix` + `jj-lib`, reads sanitized diff surfaces and
@@ -212,12 +261,14 @@ pub(crate) fn run_review_flow_step_json(
             }
         }
     }
+    let focus_paths = merge_validated_focus_paths(req, repo_dir, &mut changed_paths)?;
     let files_vec: Vec<String> = changed_paths.into_iter().collect();
     let context_core = json!({
         "targetRepo": target_repo,
         "baseCommit": vcs.base_commit,
         "headCommit": vcs.head_commit,
         "changedPaths": files_vec,
+        "focusPaths": focus_paths,
         "stagedDigest": crate::source_tree::sha256(staged_diff.as_bytes()),
         "unstagedDigest": crate::source_tree::sha256(unstaged_diff.as_bytes()),
         "baseRefDigest": crate::source_tree::sha256(base_ref_diff.as_bytes()),
@@ -561,9 +612,17 @@ pub(crate) fn get_review_tool_schema_json(session_opt: Option<&AitiaSession>) ->
             {
                 rw.insert(
                     "description".to_owned(),
-                    json!("Optional JSON array of live R4 Dual-Functional Exploit Oracle (`func-sec@1`) repro specs executed inside isolated detached Git worktrees confined by `nono --block-net` + native Scheme G2 audit (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted exploit/bug test argv), optional functionalCommand (allowlisted benign functional test argv proving patch does not break/stub features; fails closed as `failed-functional-oracle` on failure), reproTestPath, reproTestSource, and candidate fix via patchPath+patchSource or patchDiff}"),
+                    json!("Optional JSON array of live R4 Dual-Functional Verification Oracle (`func-sec@1`) regression witness specs executed inside isolated detached Git worktrees confined by `nono --block-net` + native Scheme G2 audit (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted regression/counterexample test argv; use `go test -race -count=N` or Rust `loom`/`shuttle` for concurrency race verification), optional functionalCommand (allowlisted benign functional test argv proving candidate fix preserves existing functionality; fails closed as `failed-functional-oracle` on failure), reproTestPath, reproTestSource, and candidate fix via patchPath+patchSource or patchDiff}"),
                 );
             }
+            props.insert(
+                "focusPaths".to_owned(),
+                json!({
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Optional list of repo-relative file paths discovered via `workspace_search` (Open-EDB) when auditing a clean repository with zero local Git diff (jj + gitops + magit full-repo hunt). Validated fail-closed inside the target repository and merged into DE `changedPaths` so DE domain modules and formal libraries activate automatically."
+                }),
+            );
         }
         obj.insert("actionAuthorized".to_owned(), json!(false));
     }

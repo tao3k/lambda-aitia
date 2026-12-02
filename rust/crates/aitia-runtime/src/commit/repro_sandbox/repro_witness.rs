@@ -12,7 +12,10 @@ use serde_json::{Value, json};
 use crate::AitiaSession;
 use crate::commit::{Result, defense_audit, err};
 
-use super::command::{parse_allowlisted_repro_argv, run_bounded_sandbox_cmd};
+use super::command::{
+    classify_concurrency_oracle, detect_race_signature, parse_allowlisted_repro_argv,
+    run_bounded_sandbox_cmd,
+};
 use super::worktree::{
     IsolatedWorktreeGuard, apply_patch_to_worktree, inject_repro_test_file,
     validate_safe_identifier, validate_safe_rel_path, validate_sha256,
@@ -21,7 +24,7 @@ use super::worktree::{
 
 pub(crate) const REPRO_WITNESS_RECEIPT_SCHEMA: &str = "lambda-aitia.repro-witness-receipt.v1";
 const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
-const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 60;
 const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
 
 pub(crate) fn run_repro_witness_sandbox(
@@ -192,6 +195,19 @@ pub(crate) fn run_repro_witness_sandbox(
     } else {
         repo_dir
     };
+    let candidate_patch_diff: Option<String> = if has_ephemeral_patch {
+        let raw_diff =
+            aitia_jj::read_sanitized_git_diff(cand_wt.path(), &["diff", "--unified=3"])
+                .map_err(|e| err(e.to_string()))?;
+        let trimmed = raw_diff.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.chars().take(16 * 1024).collect())
+        }
+    } else {
+        None
+    };
     let g2_report = defense_audit::audit_git_repo_defense_with_packs(
         g2_audit_target,
         base_ref,
@@ -259,6 +275,8 @@ pub(crate) fn run_repro_witness_sandbox(
         "confirmed"
     };
     let func_sec_at_1_verified = verdict == "confirmed" && functional_oracle_ran && functional_oracle_passed;
+    let oracle_meta = classify_concurrency_oracle(&argv);
+    let race_detected_on_base = detect_race_signature(&base_run.output_excerpt);
 
     let witness_digest = crate::source_tree::sha256(
         format!(
@@ -280,6 +298,11 @@ pub(crate) fn run_repro_witness_sandbox(
         "targetLang": target_lang,
         "reproCommand": repro_cmd_display,
         "functionalCommand": functional_run.as_ref().map(|(d, _)| d.clone()),
+        "concurrencyOracleKind": oracle_meta.kind,
+        "raceDetectorEnabled": oracle_meta.race_detector_enabled,
+        "repeatCount": oracle_meta.repeat_count,
+        "raceDetectedOnBase": race_detected_on_base,
+        "candidatePatchDiff": candidate_patch_diff,
         "baseCommit": vcs.base_commit,
         "headCommit": vcs.head_commit,
         "sandboxConfinement": patch_run.sandbox_confinement,

@@ -104,6 +104,59 @@ pub(super) struct CommandOutcome {
     pub(super) kernel_network_blocked: bool,
 }
 
+/// Classification of the concurrency/race amplification oracle invoked by `reproCommand`.
+pub(super) struct ConcurrencyOracleMeta {
+    pub(super) kind: &'static str,
+    pub(super) race_detector_enabled: bool,
+    pub(super) repeat_count: Option<u32>,
+}
+
+pub(super) fn classify_concurrency_oracle(argv: &[String]) -> ConcurrencyOracleMeta {
+    let bin = argv.first().map(String::as_str).unwrap_or("");
+    let has_go_race = bin == "go" && argv.iter().any(|t| t == "-race");
+    let has_rust_loom_shuttle = bin == "cargo"
+        && argv.iter().any(|t| {
+            let lower = t.to_ascii_lowercase();
+            lower.contains("loom") || lower.contains("shuttle")
+        });
+    let mut repeat_count: Option<u32> = None;
+    for (idx, tok) in argv.iter().enumerate() {
+        if let Some(rest) = tok.strip_prefix("-count=") {
+            if let Ok(n) = rest.parse::<u32>() {
+                repeat_count = Some(n);
+            }
+        } else if tok == "-count"
+            && let Some(next) = argv.get(idx + 1)
+            && let Ok(n) = next.parse::<u32>()
+        {
+            repeat_count = Some(n);
+        }
+    }
+    let race_detector_enabled = has_go_race || has_rust_loom_shuttle;
+    let kind = if has_go_race {
+        "go-race"
+    } else if has_rust_loom_shuttle {
+        "rust-loom-shuttle"
+    } else if repeat_count.is_some_and(|n| n >= 2) {
+        "stress-repeat"
+    } else {
+        "standard-test"
+    };
+    ConcurrencyOracleMeta {
+        kind,
+        race_detector_enabled,
+        repeat_count,
+    }
+}
+
+pub(super) fn detect_race_signature(output: &str) -> bool {
+    output.contains("WARNING: DATA RACE")
+        || output.contains("ThreadSanitizer")
+        || output.contains("race detected during execution")
+        || output.contains("loom::")
+        || output.contains("shuttle::")
+}
+
 pub(super) fn resolve_nono_binary() -> Option<PathBuf> {
     if let Some(explicit) = std::env::var_os("AITIA_NONO_BIN") {
         let s = explicit.to_string_lossy();
@@ -198,6 +251,34 @@ fn kill_sandbox_process_tree(child: &mut Child) {
     let _ = child.kill();
 }
 
+fn resolve_sandbox_build_cache_dirs(
+    sandbox_tmp: &Path,
+) -> Result<(PathBuf, PathBuf, Option<PathBuf>)> {
+    if let Some(explicit) = std::env::var_os("AITIA_SANDBOX_CACHE_DIR") {
+        let trimmed = explicit.to_string_lossy();
+        let trimmed = trimmed.trim();
+        if !trimmed.is_empty() {
+            let root = PathBuf::from(trimmed);
+            if root.is_absolute() {
+                let gocache = root.join("gocache");
+                let cargo_target = root.join("cargo-target");
+                fs::create_dir_all(&gocache)
+                    .map_err(|e| err(format!("failed creating warm sandbox gocache: {e}")))?;
+                fs::create_dir_all(&cargo_target)
+                    .map_err(|e| err(format!("failed creating warm sandbox cargo-target: {e}")))?;
+                return Ok((gocache, cargo_target, Some(root)));
+            }
+        }
+    }
+    let gocache = sandbox_tmp.join("gocache");
+    let cargo_target = sandbox_tmp.join("cargo-target");
+    fs::create_dir_all(&gocache)
+        .map_err(|e| err(format!("failed creating sandbox gocache: {e}")))?;
+    fs::create_dir_all(&cargo_target)
+        .map_err(|e| err(format!("failed creating sandbox cargo-target: {e}")))?;
+    Ok((gocache, cargo_target, None))
+}
+
 pub(super) fn run_bounded_sandbox_cmd(
     argv: &[String],
     cwd: &Path,
@@ -215,12 +296,8 @@ pub(super) fn run_bounded_sandbox_cmd(
         .prefix("aitia-nono-tmp-")
         .tempdir()
         .map_err(|e| err(format!("failed creating ephemeral sandbox tmpdir: {e}")))?;
-    let gocache_dir = sandbox_tmp.path().join("gocache");
-    let cargo_target_dir = sandbox_tmp.path().join("cargo-target");
-    fs::create_dir_all(&gocache_dir)
-        .map_err(|e| err(format!("failed creating sandbox gocache: {e}")))?;
-    fs::create_dir_all(&cargo_target_dir)
-        .map_err(|e| err(format!("failed creating sandbox cargo-target: {e}")))?;
+    let (gocache_dir, cargo_target_dir, warm_cache_root) =
+        resolve_sandbox_build_cache_dirs(sandbox_tmp.path())?;
 
     let (mut cmd, sandbox_confinement, kernel_network_blocked) = if let Some(ref nono) = nono_bin {
         let mut c = Command::new(nono);
@@ -232,6 +309,9 @@ pub(super) fn run_bounded_sandbox_cmd(
             .arg(cwd)
             .arg("--allow")
             .arg(sandbox_tmp.path());
+        if let Some(ref cache_root) = warm_cache_root {
+            c.arg("--allow").arg(cache_root);
+        }
         for ro_dir in collect_nono_readonly_toolchain_dirs() {
             c.arg("--read").arg(ro_dir);
         }
