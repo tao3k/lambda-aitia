@@ -260,6 +260,7 @@ jobs:
       - name: Install linked delivery tools
         run: |
           npm ci --prefix dev/proof/quint
+          echo "AITIA_QUINT_BIN=${{ github.workspace }}/dev/proof/quint/node_modules/.bin/quint" >> "$GITHUB_ENV"
           export UV_TOOL_BIN_DIR="$RUNNER_TEMP/aitia-wheel-tools"
           uv tool install 'maturin[patchelf]==1.16.0'
           echo "$UV_TOOL_BIN_DIR" >> "$GITHUB_PATH"
