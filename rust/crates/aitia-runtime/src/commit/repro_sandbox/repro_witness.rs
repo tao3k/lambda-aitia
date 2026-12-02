@@ -93,6 +93,30 @@ pub(crate) fn run_repro_witness_sandbox(
         }
     };
 
+    let injected_functional_test: Option<(PathBuf, String)> = match (
+        req.get("functionalTestPath").and_then(Value::as_str),
+        req.get("functionalTestSource").and_then(Value::as_str),
+    ) {
+        (Some(path_raw), Some(source)) => {
+            if source.len() > MAX_REPRO_TEST_BYTES {
+                return Err(err("functionalTestSource exceeds 128 KiB safety bound"));
+            }
+            let rel = validate_safe_rel_path(path_raw)?;
+            if injected_test.as_ref().is_some_and(|(p, _)| p == &rel) {
+                return Err(err(
+                    "functionalTestPath must be distinct from reproTestPath",
+                ));
+            }
+            Some((rel, source.to_owned()))
+        }
+        (None, None) => None,
+        _ => {
+            return Err(err(
+                "functionalTestPath and functionalTestSource must either both be provided or both omitted",
+            ));
+        }
+    };
+
     let ephemeral_patch_diff: Option<String> = req
         .get("patchDiff")
         .and_then(Value::as_str)
@@ -176,10 +200,20 @@ pub(crate) fn run_repro_witness_sandbox(
     };
 
     // 3. Phase 2 — Execute identical reproduction test against Candidate patch in isolated worktree.
-    let cand_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.head_commit, "cand")?;
-    apply_patch_to_worktree(cand_wt.path(), &staged_diff)?;
-    apply_patch_to_worktree(cand_wt.path(), &unstaged_diff)?;
+    //    When an ephemeral candidate patch is supplied, branch `cand_wt` directly from `base_commit`
+    //    without mixing in unrelated local working-tree edits so `base_wt` vs `cand_wt`, Scheme G2,
+    //    and `candidatePatchDiff` stay a pure 1:1 diff of the candidate patch alone.
     let has_ephemeral_patch = ephemeral_patch_diff.is_some() || ephemeral_patch_file.is_some();
+    let cand_commit = if has_ephemeral_patch {
+        &vcs.base_commit
+    } else {
+        &vcs.head_commit
+    };
+    let cand_wt = IsolatedWorktreeGuard::create(repo_dir, cand_commit, "cand")?;
+    if !has_ephemeral_patch {
+        apply_patch_to_worktree(cand_wt.path(), &staged_diff)?;
+        apply_patch_to_worktree(cand_wt.path(), &unstaged_diff)?;
+    }
     if let Some(ref patch_diff) = ephemeral_patch_diff {
         apply_patch_to_worktree(cand_wt.path(), patch_diff)?;
     }
@@ -223,6 +257,15 @@ pub(crate) fn run_repro_witness_sandbox(
     //     breaking/stubbing benign functionality, and never masks timeouts/crashes).
     let functional_run = match functional_argv {
         Some((ref f_argv, ref f_display)) => {
+            if let Some((ref rel_path, ref source)) = injected_functional_test {
+                if ephemeral_patch_file
+                    .as_ref()
+                    .is_some_and(|(p, _)| p == rel_path)
+                {
+                    return Err(err("functionalTestPath must be distinct from patchPath"));
+                }
+                inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+            }
             let outcome = run_bounded_sandbox_cmd(f_argv, cand_wt.path(), timeout)?;
             Some((f_display.clone(), outcome))
         }

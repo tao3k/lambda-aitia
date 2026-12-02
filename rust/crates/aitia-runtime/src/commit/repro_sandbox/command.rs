@@ -224,22 +224,77 @@ fn collect_nono_readonly_toolchain_dirs() -> Vec<PathBuf> {
 
 fn collect_worktree_readonly_dep_dirs(cwd: &Path) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    let nm = cwd.join("node_modules");
-    if nm
-        .symlink_metadata()
-        .is_ok_and(|m| m.file_type().is_symlink())
-        && let Ok(canon) = fs::canonicalize(&nm)
-        && canon.is_dir()
-    {
-        dirs.push(canon.clone());
-        if let Some(parent) = canon.parent() {
-            let pnpm_store = parent.join(".pnpm-store");
-            if pnpm_store.is_dir() {
-                dirs.push(pnpm_store);
+    for dir_name in ["node_modules", ".venv"] {
+        let dep = cwd.join(dir_name);
+        if dep
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink())
+            && let Ok(canon) = fs::canonicalize(&dep)
+            && canon.is_dir()
+        {
+            dirs.push(canon.clone());
+            if dir_name == "node_modules"
+                && let Some(parent) = canon.parent()
+            {
+                let pnpm_store = parent.join(".pnpm-store");
+                if pnpm_store.is_dir() {
+                    dirs.push(pnpm_store);
+                }
             }
         }
     }
     dirs
+}
+
+fn collect_worktree_pythonpath_entries(cwd: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    for candidate in [cwd.join("src"), cwd.join("python"), cwd.to_path_buf()] {
+        if candidate.is_dir() && !entries.contains(&candidate) {
+            entries.push(candidate);
+        }
+    }
+    let venv_lib = cwd.join(".venv").join("lib");
+    if let Ok(read_dir) = fs::read_dir(&venv_lib) {
+        for entry in read_dir.flatten() {
+            let sp = entry.path().join("site-packages");
+            if sp.is_dir() {
+                let resolved = fs::canonicalize(&sp).unwrap_or(sp);
+                if !entries.contains(&resolved) {
+                    entries.push(resolved);
+                }
+            }
+        }
+    }
+    entries
+}
+
+fn build_worktree_pythonpath(cwd: &Path) -> Option<std::ffi::OsString> {
+    let mut entries = collect_worktree_pythonpath_entries(cwd);
+    if let Some(existing) = std::env::var_os("PYTHONPATH") {
+        for p in std::env::split_paths(&existing) {
+            if !p.as_os_str().is_empty() && !entries.contains(&p) {
+                entries.push(p);
+            }
+        }
+    }
+    std::env::join_paths(entries).ok()
+}
+
+fn build_pytest_pythonpath_override(cwd: &Path) -> Option<String> {
+    // `nono run` strips PYTHONPATH for sandbox hygiene; pytest 7+ supports
+    // `-o pythonpath=...` (whitespace-delimited linelist) directly in-process.
+    let parts: Vec<String> = collect_worktree_pythonpath_entries(cwd)
+        .into_iter()
+        .filter_map(|p| {
+            let s = p.to_str()?.to_owned();
+            (!s.is_empty() && !s.chars().any(char::is_whitespace)).then_some(s)
+        })
+        .collect();
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("pythonpath={}", parts.join(" ")))
+    }
 }
 
 fn drain_pipe_bounded<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
@@ -319,6 +374,9 @@ pub(super) fn run_bounded_sandbox_cmd(
     let (gocache_dir, cargo_target_dir, warm_cache_root) =
         resolve_sandbox_build_cache_dirs(sandbox_tmp.path())?;
 
+    let pytest_pypath_opt = (argv.first().map(String::as_str) == Some("pytest"))
+        .then(|| build_pytest_pythonpath_override(cwd))
+        .flatten();
     let (mut cmd, sandbox_confinement, kernel_network_blocked) = if let Some(ref nono) = nono_bin {
         let mut c = Command::new(nono);
         c.arg("run")
@@ -338,10 +396,17 @@ pub(super) fn run_bounded_sandbox_cmd(
         for ro_dep in collect_worktree_readonly_dep_dirs(cwd) {
             c.arg("--read").arg(ro_dep);
         }
-        c.arg("--").arg(&argv[0]).args(&argv[1..]);
+        c.arg("--").arg(&argv[0]);
+        if let Some(ref opt) = pytest_pypath_opt {
+            c.arg("-o").arg(opt);
+        }
+        c.args(&argv[1..]);
         (c, "nono-kernel-block-net", true)
     } else {
         let mut c = Command::new(&argv[0]);
+        if let Some(ref opt) = pytest_pypath_opt {
+            c.arg("-o").arg(opt);
+        }
         c.args(&argv[1..]);
         (c, "process-group-only", false)
     };
@@ -358,6 +423,11 @@ pub(super) fn run_bounded_sandbox_cmd(
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    if argv.first().map(String::as_str) == Some("pytest")
+        && let Some(pypath) = build_worktree_pythonpath(cwd)
+    {
+        cmd.env("PYTHONPATH", pypath);
+    }
     #[cfg(unix)]
     {
         // Isolate the runner (and nono wrapper) plus all descendants in a dedicated
