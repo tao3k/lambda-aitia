@@ -13,8 +13,7 @@ use crate::commit::{Result, err};
 
 use super::command::{parse_allowlisted_repro_argv, run_bounded_sandbox_cmd};
 use super::worktree::{
-    IsolatedWorktreeGuard, inject_repro_test_file, validate_safe_identifier,
-    validate_safe_rel_path,
+    IsolatedWorktreeGuard, inject_repro_test_file, validate_safe_identifier, validate_safe_rel_path,
 };
 
 const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
@@ -143,46 +142,40 @@ pub(super) fn evaluate_runtime_ndjson_trace(
             event_key_set.insert(k.clone());
         }
     }
-    let itf_aligned_keys: Vec<String> = itf_key_set
-        .intersection(&event_key_set)
-        .cloned()
-        .collect();
-    let states_match_on_keys =
-        |itf_l: &std::collections::BTreeMap<String, Value>,
-         ev_l: &std::collections::BTreeMap<String, Value>,
-         keys: &[String]|
-         -> bool {
-            !keys.is_empty()
-                && keys.iter().all(|k| {
-                    matches!((itf_l.get(k), ev_l.get(k)), (Some(iv), Some(ev)) if iv == ev)
-                })
-        };
+    let itf_aligned_keys: Vec<String> = itf_key_set.intersection(&event_key_set).cloned().collect();
+    let states_match_on_keys = |itf_l: &std::collections::BTreeMap<String, Value>,
+                                ev_l: &std::collections::BTreeMap<String, Value>,
+                                keys: &[String]|
+     -> bool {
+        !keys.is_empty()
+            && keys
+                .iter()
+                .all(|k| matches!((itf_l.get(k), ev_l.get(k)), (Some(iv), Some(ev)) if iv == ev))
+    };
     // Exact Longest Common Subsequence (LCS) monotone alignment between normalized
     // Quint ITF states and runtime @TRACE snapshots (handles stutter steps in either
     // trace without greedily exhausting the cursor on skipped intermediate states).
-    let itf_matched_step_count: usize = if itf_aligned_keys.is_empty()
-        || itf_lookups.is_empty()
-        || event_lookups.is_empty()
-    {
-        0
-    } else {
-        let ev_slice = &event_lookups[..event_lookups.len().min(1024)];
-        let cols = ev_slice.len() + 1;
-        let mut prev_row = vec![0usize; cols];
-        let mut curr_row = vec![0usize; cols];
-        for itf_l in &itf_lookups {
-            curr_row[0] = 0;
-            for (j, ev_l) in ev_slice.iter().enumerate() {
-                curr_row[j + 1] = if states_match_on_keys(itf_l, ev_l, &itf_aligned_keys) {
-                    prev_row[j] + 1
-                } else {
-                    prev_row[j + 1].max(curr_row[j])
-                };
+    let itf_matched_step_count: usize =
+        if itf_aligned_keys.is_empty() || itf_lookups.is_empty() || event_lookups.is_empty() {
+            0
+        } else {
+            let ev_slice = &event_lookups[..event_lookups.len().min(1024)];
+            let cols = ev_slice.len() + 1;
+            let mut prev_row = vec![0usize; cols];
+            let mut curr_row = vec![0usize; cols];
+            for itf_l in &itf_lookups {
+                curr_row[0] = 0;
+                for (j, ev_l) in ev_slice.iter().enumerate() {
+                    curr_row[j + 1] = if states_match_on_keys(itf_l, ev_l, &itf_aligned_keys) {
+                        prev_row[j] + 1
+                    } else {
+                        prev_row[j + 1].max(curr_row[j])
+                    };
+                }
+                std::mem::swap(&mut prev_row, &mut curr_row);
             }
-            std::mem::swap(&mut prev_row, &mut curr_row);
-        }
-        prev_row[ev_slice.len()]
-    };
+            prev_row[ev_slice.len()]
+        };
     let itf_terminal_state_matched = itf_lookups.last().is_some_and(|term| {
         event_lookups
             .iter()
@@ -301,10 +294,7 @@ pub(crate) fn run_trace_conformance_sandbox(
         .as_u64()
         .unwrap_or(DEFAULT_REPRO_TIMEOUT_SECS)
         .clamp(5, MAX_REPRO_TIMEOUT_SECS);
-    let min_steps = req["minTraceSteps"]
-        .as_u64()
-        .unwrap_or(2)
-        .clamp(1, 1000) as usize;
+    let min_steps = req["minTraceSteps"].as_u64().unwrap_or(2).clamp(1, 1000) as usize;
     let require_itf_value_alignment = req
         .get("requireItfValueAlignment")
         .and_then(Value::as_bool)
@@ -397,4 +387,3 @@ pub(crate) fn run_trace_conformance_sandbox(
         "actionAuthorized": false,
     }))
 }
-

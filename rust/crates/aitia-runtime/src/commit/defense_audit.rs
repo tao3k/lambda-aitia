@@ -561,10 +561,7 @@ pub(crate) fn run_review_flow_step_json(
         .and_then(|e| e.get("itfNormalizedStates"))
         .and_then(Value::as_array)
     {
-        Some(arr) => arr
-            .iter()
-            .filter_map(|v| v.as_object().cloned())
-            .collect(),
+        Some(arr) => arr.iter().filter_map(|v| v.as_object().cloned()).collect(),
         None => Vec::new(),
     };
     let mut trace_conformance_executions: Vec<Value> = Vec::with_capacity(trace_specs.len());

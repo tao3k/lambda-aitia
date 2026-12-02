@@ -15,7 +15,6 @@ pub(super) static QUINT_VAULT_COUNTER: AtomicU64 = AtomicU64::new(1);
 pub(super) const MAX_QUINT_OVERLAY_BYTES: usize = 128 * 1024;
 pub(super) const QUINT_TIMEOUT_SECS: u64 = 45;
 
-
 pub(super) struct EphemeralVaultDir(pub(super) PathBuf);
 
 impl Drop for EphemeralVaultDir {
@@ -101,7 +100,6 @@ pub(super) fn persist_verified_overlay_artifact(
     ))
 }
 
-
 pub(super) fn run_bounded_tool_cmd(
     bin: &Path,
     args: &[&str],
@@ -154,4 +152,3 @@ pub(super) fn run_bounded_quint_cmd(
 ) -> std::io::Result<(bool, String)> {
     run_bounded_tool_cmd(quint_bin, args, workdir, &[])
 }
-

@@ -196,9 +196,8 @@ pub(crate) fn run_repro_witness_sandbox(
         repo_dir
     };
     let candidate_patch_diff: Option<String> = if has_ephemeral_patch {
-        let raw_diff =
-            aitia_jj::read_sanitized_git_diff(cand_wt.path(), &["diff", "--unified=3"])
-                .map_err(|e| err(e.to_string()))?;
+        let raw_diff = aitia_jj::read_sanitized_git_diff(cand_wt.path(), &["diff", "--unified=3"])
+            .map_err(|e| err(e.to_string()))?;
         let trimmed = raw_diff.trim();
         if trimmed.is_empty() {
             None
@@ -274,7 +273,8 @@ pub(crate) fn run_repro_witness_sandbox(
     } else {
         "confirmed"
     };
-    let func_sec_at_1_verified = verdict == "confirmed" && functional_oracle_ran && functional_oracle_passed;
+    let func_sec_at_1_verified =
+        verdict == "confirmed" && functional_oracle_ran && functional_oracle_passed;
     let oracle_meta = classify_concurrency_oracle(&argv);
     let race_detected_on_base = detect_race_signature(&base_run.output_excerpt);
 
@@ -370,4 +370,3 @@ pub(crate) fn run_repro_witness_sandbox(
 pub fn run_repro_witness_sandbox_json(req: &Value) -> Result<Value> {
     run_repro_witness_sandbox(req, None)
 }
-

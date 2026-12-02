@@ -431,4 +431,3 @@ pub(super) fn run_bounded_sandbox_cmd(
         kernel_network_blocked,
     })
 }
-

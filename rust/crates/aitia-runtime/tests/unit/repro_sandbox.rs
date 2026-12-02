@@ -18,7 +18,6 @@ use super::command::{
 use super::trace_conformance::evaluate_runtime_ndjson_trace;
 use super::worktree::validate_safe_rel_path;
 
-
 #[test]
 fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
     assert!(parse_allowlisted_repro_argv(&json!({"reproCommand": "cargo test --lib"})).is_ok());
@@ -26,8 +25,7 @@ fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
         parse_allowlisted_repro_argv(&json!({"reproCommand": ["go", "test", "./..."]})).is_ok()
     );
     assert!(
-        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gxi", "repro_test.ss"]}))
-            .is_ok()
+        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gxi", "repro_test.ss"]})).is_ok()
     );
 
     for bad in [
@@ -77,7 +75,10 @@ test result: ok
     let req_missing = vec!["nonExistentStateVar".to_owned()];
     let eval2 = evaluate_runtime_ndjson_trace(log, &req_missing, &ov_vars, 2, &[], false);
     assert!(!eval2.conformance_ok);
-    assert_eq!(eval2.missing_required, vec!["nonExistentStateVar".to_owned()]);
+    assert_eq!(
+        eval2.missing_required,
+        vec!["nonExistentStateVar".to_owned()]
+    );
 
     // P4-T1 Anti-Constant-State Gate: identical repeated snapshots MUST fail closed!
     let constant_log = "\
@@ -167,9 +168,8 @@ fn bounded_sandbox_cmd_drains_large_output_and_kills_descendant_tree_on_timeout(
         "-c".to_owned(),
         "dd if=/dev/zero bs=1024 count=600 2>/dev/null | tr '\\0' 'A'".to_owned(),
     ];
-    let verbose =
-        run_bounded_sandbox_cmd(&verbose_argv, dir.path(), Duration::from_secs(5))
-            .expect("verbose command should complete without pipe deadlock");
+    let verbose = run_bounded_sandbox_cmd(&verbose_argv, dir.path(), Duration::from_secs(5))
+        .expect("verbose command should complete without pipe deadlock");
     assert!(!verbose.timed_out);
     assert_eq!(verbose.exit_code, Some(0));
     assert_eq!(verbose.output_excerpt.len(), MAX_REPRO_OUTPUT_BYTES);
@@ -212,13 +212,9 @@ fn nono_kernel_sandbox_confines_secrets_when_nono_is_installed() {
     if let Ok(home) = std::env::var("HOME") {
         let ssh_dir = PathBuf::from(home).join(".ssh");
         if ssh_dir.is_dir() {
-            let probe_argv = vec![
-                "ls".to_owned(),
-                ssh_dir.to_string_lossy().into_owned(),
-            ];
-            let denied =
-                run_bounded_sandbox_cmd(&probe_argv, dir.path(), Duration::from_secs(5))
-                    .expect("ls ~/.ssh under nono");
+            let probe_argv = vec!["ls".to_owned(), ssh_dir.to_string_lossy().into_owned()];
+            let denied = run_bounded_sandbox_cmd(&probe_argv, dir.path(), Duration::from_secs(5))
+                .expect("ls ~/.ssh under nono");
             assert_ne!(
                 denied.exit_code,
                 Some(0),

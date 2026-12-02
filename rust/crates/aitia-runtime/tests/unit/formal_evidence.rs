@@ -11,9 +11,10 @@ use super::itf::{
     extract_normalized_itf_states,
 };
 use super::lean_overlay::{resolve_de_lean_models_env, run_ephemeral_lean_overlay};
-use super::quint_overlay::{resolve_de_quint_models_root, resolve_quint_binary, run_ephemeral_quint_overlay};
+use super::quint_overlay::{
+    resolve_de_quint_models_root, resolve_quint_binary, run_ephemeral_quint_overlay,
+};
 use super::validator::{FORMAL_EVIDENCE_SCHEMA, verify_formal_evidence};
-
 
 fn hex64(ch: char) -> String {
     format!("sha256:{}", std::iter::repeat_n(ch, 64).collect::<String>())
@@ -51,8 +52,8 @@ fn base_formal_payload(ctx: &str) -> Value {
 #[test]
 fn verify_formal_evidence_admits_confirmed_repro_witness_and_rejects_unconfirmed_or_g2_dirty() {
     let ctx = hex64('1');
-    let ok = verify_formal_evidence(&base_formal_payload(&ctx), &ctx)
-        .expect("confirmed witness passes");
+    let ok =
+        verify_formal_evidence(&base_formal_payload(&ctx), &ctx).expect("confirmed witness passes");
     assert_eq!(ok["verified"], json!(true));
     assert_eq!(ok["confirmedReproWitnessCount"], json!(1));
 
@@ -125,7 +126,8 @@ module ephemeral_toctou_itf {
 #[test]
 fn anti_junk_formalization_gate_rejects_vacuous_quint_and_lean_overlays() {
     let ctx = hex64('3');
-    let junk_quint = "// @countermodel step=step invariant=safe max-steps=4\nmodule j {\n  val safe = true\n}\n";
+    let junk_quint =
+        "// @countermodel step=step invariant=safe max-steps=4\nmodule j {\n  val safe = true\n}\n";
     let q_out = run_ephemeral_quint_overlay(junk_quint, Some("Junk.qnt"), &ctx, None);
     assert_eq!(q_out["passed"], json!(false));
     assert!(
@@ -181,7 +183,11 @@ theorem unboundedCountermodel (n : Nat) : n < n + 1 := Nat.lt_succ_self n
 "#;
         let l_out =
             run_ephemeral_lean_overlay(lean_src, Some("DeImportLeanOverlay.lean"), &ctx, None);
-        assert_eq!(l_out["passed"], json!(true), "lean de import output: {l_out}");
+        assert_eq!(
+            l_out["passed"],
+            json!(true),
+            "lean de import output: {l_out}"
+        );
         assert_eq!(l_out["deLibraryMounted"], json!(true));
         assert_eq!(l_out["proofClean"], json!(true));
         assert!(
@@ -201,14 +207,16 @@ module sandbox_overlay {
   var pipeBlocked: bool
 }
 "#;
-    let imported = vec![
-        "engineering/defense/tool-sandbox-rpc-boundary/ToolSandboxRpcBoundary".to_owned(),
-    ];
+    let imported =
+        vec!["engineering/defense/tool-sandbox-rpc-boundary/ToolSandboxRpcBoundary".to_owned()];
 
     // Case 1: ITF only exercised imported base variable `h` -> shadow-import warning fires!
     let (decl, exercised, shadow_only, warn) =
         evaluate_quint_shadow_import_coverage(src, &["h".to_owned()], &imported);
-    assert_eq!(decl, vec!["childAlive".to_owned(), "pipeBlocked".to_owned()]);
+    assert_eq!(
+        decl,
+        vec!["childAlive".to_owned(), "pipeBlocked".to_owned()]
+    );
     assert!(exercised.is_empty());
     assert!(shadow_only);
     assert!(warn.is_some());

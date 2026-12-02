@@ -205,7 +205,11 @@ pub(super) fn apply_patch_to_worktree(worktree_dir: &Path, patch: &str) -> Resul
     Ok(())
 }
 
-pub(super) fn inject_repro_test_file(worktree_dir: &Path, rel_path: &Path, source: &str) -> Result<()> {
+pub(super) fn inject_repro_test_file(
+    worktree_dir: &Path,
+    rel_path: &Path,
+    source: &str,
+) -> Result<()> {
     let dest = worktree_dir.join(rel_path);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
@@ -216,7 +220,10 @@ pub(super) fn inject_repro_test_file(worktree_dir: &Path, rel_path: &Path, sourc
     Ok(())
 }
 
-pub(super) fn verify_external_vault_outside_repo(vault_dir: &Path, repo_dir: &Path) -> Result<PathBuf> {
+pub(super) fn verify_external_vault_outside_repo(
+    vault_dir: &Path,
+    repo_dir: &Path,
+) -> Result<PathBuf> {
     fs::create_dir_all(vault_dir)
         .map_err(|e| err(format!("failed creating external sidecar vault: {e}")))?;
     let canon_vault = fs::canonicalize(vault_dir)
@@ -230,4 +237,3 @@ pub(super) fn verify_external_vault_outside_repo(vault_dir: &Path, repo_dir: &Pa
     }
     Ok(canon_vault)
 }
-

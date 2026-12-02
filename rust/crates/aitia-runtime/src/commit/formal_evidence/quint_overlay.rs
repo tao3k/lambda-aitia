@@ -74,11 +74,8 @@ pub(super) fn resolve_quint_binary() -> Option<PathBuf> {
     None
 }
 
-
 pub(super) fn resolve_de_quint_models_root() -> Option<PathBuf> {
-    if let Some(explicit) =
-        std::env::var_os("DE_QUINT_MODELS_ROOT").filter(|v| !v.is_empty())
-    {
+    if let Some(explicit) = std::env::var_os("DE_QUINT_MODELS_ROOT").filter(|v| !v.is_empty()) {
         let p = PathBuf::from(explicit);
         if p.is_dir() {
             return Some(p);
@@ -153,7 +150,6 @@ fn detect_quint_junk_formalization(source: &str, imported_de_modules: &[String])
     findings
 }
 
-
 fn parse_quint_passed_tests(output: &str) -> (Vec<String>, bool) {
     let mut passed = Vec::new();
     let mut has_failing = false;
@@ -173,7 +169,6 @@ fn parse_quint_passed_tests(output: &str) -> (Vec<String>, bool) {
     }
     (passed, has_failing)
 }
-
 
 pub(crate) fn run_ephemeral_quint_overlay(
     source: &str,
@@ -479,4 +474,3 @@ pub(crate) fn run_ephemeral_quint_overlay(
     }
     out
 }
-

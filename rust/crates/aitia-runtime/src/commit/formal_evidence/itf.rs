@@ -253,4 +253,3 @@ pub(super) fn evaluate_quint_shadow_import_coverage(
     };
     (declared, exercised, shadow_only, warning)
 }
-

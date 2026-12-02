@@ -16,26 +16,25 @@ use super::vault_io::{
 };
 
 pub(super) fn resolve_de_lean_models_env() -> Option<(PathBuf, Vec<PathBuf>, Option<PathBuf>)> {
-    let root = if let Some(explicit) =
-        std::env::var_os("DE_LEAN_MODELS_ROOT").filter(|v| !v.is_empty())
-    {
-        PathBuf::from(explicit)
-    } else if let Some(home) = std::env::var_os("HOME") {
-        let mut found = None;
-        for rel in [
-            "ghq/github.com/hardenedlinux/deterministic-engineering-qnt/packages/lean-models",
-            "ghq/github.com/hardenedlinux/deterministic-engineering/packages/lean-models",
-        ] {
-            let cand = PathBuf::from(&home).join(rel);
-            if cand.is_dir() {
-                found = Some(cand);
-                break;
+    let root =
+        if let Some(explicit) = std::env::var_os("DE_LEAN_MODELS_ROOT").filter(|v| !v.is_empty()) {
+            PathBuf::from(explicit)
+        } else if let Some(home) = std::env::var_os("HOME") {
+            let mut found = None;
+            for rel in [
+                "ghq/github.com/hardenedlinux/deterministic-engineering-qnt/packages/lean-models",
+                "ghq/github.com/hardenedlinux/deterministic-engineering/packages/lean-models",
+            ] {
+                let cand = PathBuf::from(&home).join(rel);
+                if cand.is_dir() {
+                    found = Some(cand);
+                    break;
+                }
             }
-        }
-        found?
-    } else {
-        return None;
-    };
+            found?
+        } else {
+            return None;
+        };
     let main_lib = root.join(".lake/build/lib/lean");
     if !main_lib.is_dir() {
         return None;
@@ -123,7 +122,6 @@ fn detect_lean_junk_formalization(source: &str) -> Vec<String> {
     }
     findings
 }
-
 
 fn sanitize_lean_basename(raw: Option<&str>) -> String {
     let base = raw.unwrap_or("EphemeralOverlay.lean").trim();
@@ -520,4 +518,3 @@ pub(crate) fn run_ephemeral_lean_overlay(
     }
     out
 }
-
