@@ -170,11 +170,22 @@ fn parse_quint_passed_tests(output: &str) -> (Vec<String>, bool) {
     (passed, has_failing)
 }
 
+#[cfg(test)]
 pub(crate) fn run_ephemeral_quint_overlay(
     source: &str,
     overlay_name: Option<&str>,
     context_digest: &str,
     archive_vault: Option<(&Path, &Path)>,
+) -> Value {
+    run_ephemeral_quint_overlay_with_bound(source, overlay_name, context_digest, archive_vault, None)
+}
+
+pub(crate) fn run_ephemeral_quint_overlay_with_bound(
+    source: &str,
+    overlay_name: Option<&str>,
+    context_digest: &str,
+    archive_vault: Option<(&Path, &Path)>,
+    bound_max_steps: Option<u32>,
 ) -> Value {
     let model_id = sanitize_quint_basename(overlay_name);
     let extends_model = extract_quint_extends(source);
@@ -375,19 +386,23 @@ pub(crate) fn run_ephemeral_quint_overlay(
 
     let cm_verified = tc_ok && tests_ok && cm_annotation && has_positive_and_cm;
     let passed = cm_verified;
-    let itf_capture = if cm_verified
+    let (itf_capture, effective_max_steps) = if cm_verified
         && let Some((step_action, invariant, max_steps)) = extract_countermodel_itf_spec(source)
     {
-        capture_quint_countermodel_itf(
-            &quint_bin,
-            &qnt_str,
-            &vault_dir,
-            &step_action,
-            &invariant,
-            max_steps,
+        let eff_steps = bound_max_steps.map_or(max_steps, |b| max_steps.max(b));
+        (
+            capture_quint_countermodel_itf(
+                &quint_bin,
+                &qnt_str,
+                &vault_dir,
+                &step_action,
+                &invariant,
+                eff_steps,
+            ),
+            eff_steps,
         )
     } else {
-        None
+        (None, bound_max_steps.unwrap_or(8))
     };
     let itf_vars: Vec<String> = itf_capture
         .as_ref()
@@ -427,6 +442,7 @@ pub(crate) fn run_ephemeral_quint_overlay(
         "countermodelTestFound": cm_test_found,
         "countermodelVerified": cm_verified,
         "itfCounterexampleCaptured": itf_capture.is_some(),
+        "effectiveMaxSteps": effective_max_steps,
         "itfStepCount": itf_capture.as_ref().map_or(0, |c| c.step_count),
         "itfVars": itf_vars,
         "itfNormalizedStates": itf_normalized_states,

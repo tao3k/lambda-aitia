@@ -43,8 +43,13 @@
                  parse-de-config-sexp
                  parse-de-config-json
                  load-de-config-json-file
+                 quint-bound->max-steps
                  resolve-de-config-overlay
-                 project-de-config-schema))
+                 project-de-config-schema)
+        (only-in :deterministic-engineering/library/org-contracts/ascent-overlay
+                 parse-ascent-overlay-org
+                 parse-ascent-overlay-sexp
+                 evaluate-ai-ascent-overlay))
 
 (export DeDefaultConfig
         DeConfigInterface
@@ -81,5 +86,9 @@
       parse-de-config-sexp: parse-de-config-sexp
       parse-de-config-json: parse-de-config-json
       load-de-config-json-file: load-de-config-json-file
+      quint-bound->max-steps: quint-bound->max-steps
       resolve-de-config-overlay: resolve-de-config-overlay
-      project-de-config-schema: project-de-config-schema))
+      project-de-config-schema: project-de-config-schema
+      parse-ascent-overlay-org: parse-ascent-overlay-org
+      parse-ascent-overlay-sexp: parse-ascent-overlay-sexp
+      evaluate-ai-ascent-overlay: evaluate-ai-ascent-overlay))

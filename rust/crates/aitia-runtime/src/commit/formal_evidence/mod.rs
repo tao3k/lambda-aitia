@@ -11,7 +11,7 @@ mod validator;
 mod vault_io;
 
 pub(crate) use lean_overlay::run_ephemeral_lean_overlay;
-pub(crate) use quint_overlay::run_ephemeral_quint_overlay;
+pub(crate) use quint_overlay::run_ephemeral_quint_overlay_with_bound;
 pub use validator::verify_de_formal_evidence_json;
 pub(crate) use validator::{append_formal_org_section, verify_formal_evidence};
 

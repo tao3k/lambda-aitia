@@ -425,19 +425,53 @@ pub(crate) fn run_review_flow_step_json(
         .filter(|s| !s.trim().is_empty())
         .map(|dir| (Path::new(dir), repo_dir));
 
+    // Cold-read optional target-project NixOS-style DE config (Layer 2:
+    // DE defaults < Project config < AI runtime overlay; zero repo mutation).
+    let project_de_cfg = if !payload.contains_key("projectDeConfigOrg")
+        && !payload.contains_key("projectDeConfigSexp")
+        && !payload.contains_key("projectDeConfig")
+    {
+        super::de_library_loader::load_target_project_de_config(repo_dir)
+    } else {
+        None
+    };
+    if let Some(ref pcfg) = project_de_cfg {
+        payload.insert(
+            "projectDeConfigSource".to_owned(),
+            json!(pcfg.source_rel_path),
+        );
+        match pcfg.format {
+            "org" => {
+                payload.insert("projectDeConfigOrg".to_owned(), json!(pcfg.raw_text));
+            }
+            "sexp" => {
+                payload.insert("projectDeConfigSexp".to_owned(), json!(pcfg.raw_text));
+            }
+            "json" => {
+                payload.insert("projectDeConfig".to_owned(), json!(pcfg.raw_text));
+            }
+            _ => {}
+        }
+    }
+
     // Machine-execute optional LLM-authored Quint 0.33 ephemeral overlay strictly inside an
     // isolated sidecar vault and bind its verified result into Scheme ASCENT (fail-closed!).
+    let quint_bound_steps = super::de_library_loader::extract_quint_bound_max_steps_hint(
+        req,
+        project_de_cfg.as_ref(),
+    );
     let overlay_exec = req
         .get("quintOverlaySource")
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(|source| {
             let name = req.get("quintOverlayName").and_then(Value::as_str);
-            super::formal_evidence::run_ephemeral_quint_overlay(
+            super::formal_evidence::run_ephemeral_quint_overlay_with_bound(
                 source,
                 name,
                 &context_digest,
                 archive_vault,
+                quint_bound_steps,
             )
         });
     if let Some(ref exec) = overlay_exec {

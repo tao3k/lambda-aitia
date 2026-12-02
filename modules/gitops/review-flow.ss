@@ -845,12 +845,27 @@
                          (if parsed-plan (.get parsed-plan scenario) "")))
            " "))
          (raw-de-subdomains-spec (opt-slot input 'de-subdomains "discover"))
+         (raw-proj-config-org (opt-slot input 'project-de-config-org #f))
+         (raw-proj-config-sexp (opt-slot input 'project-de-config-sexp #f))
+         (raw-proj-config-json (opt-slot input 'project-de-config-json #f))
+         (raw-proj-config-source (opt-slot input 'project-de-config-source ""))
          (raw-de-config-org (opt-slot input 'de-config-org #f))
          (raw-de-config-sexp (opt-slot input 'de-config-sexp #f))
          (raw-de-config-json (opt-slot input 'de-config-json #f))
+         (raw-ascent-rules-sexp (opt-slot input 'ascent-rules-sexp #f))
+         (raw-ascent-rules-org
+          (let ((parts (filter non-empty-string?
+                               (list raw-proj-config-org
+                                     raw-de-config-org
+                                     (opt-slot input 'ascent-rules-org #f)))))
+            (if (pair? parts) (string-join parts "\n") #f)))
          (resolved-de-config
           ((.get DeVerificationMonitoring resolve-de-config-overlay)
            base-config: DeDefaultConfig
+           project-config-org: raw-proj-config-org
+           project-config-sexp: raw-proj-config-sexp
+           project-config-json: raw-proj-config-json
+           project-config-source: raw-proj-config-source
            config-org: raw-de-config-org
            config-sexp: raw-de-config-sexp
            config-json: raw-de-config-json
@@ -858,15 +873,65 @@
                               (append dag-explicit-mods (opt-slot input 'activate-modules '())))))
          (de-config-valid? (.ref resolved-de-config 'valid?))
          (de-config-enabled-subs (.ref resolved-de-config 'enabled-subdomains))
+         (merged-formal-models-early
+          (append (opt-slot input 'formal-models '())
+                  (if parsed-plan (.get parsed-plan formal-models) '())))
+         (observed-overlay-evidence
+          (let* ((evs '())
+                 (has-qnt-pass?
+                  (pair? (filter (lambda (m)
+                                   (and (object? m)
+                                        (eq? (opt-slot m 'passed? #f) #t)
+                                        (not (str-has? (string-downcase (opt-slot m 'model-id "")) ".lean"))))
+                                 merged-formal-models-early)))
+                 (has-lean-pass?
+                  (pair? (filter (lambda (m)
+                                   (and (object? m)
+                                        (eq? (opt-slot m 'passed? #f) #t)
+                                        (or (str-has? (string-downcase (opt-slot m 'model-id "")) ".lean")
+                                            (str-has? (string-downcase (opt-slot m 'library-package "")) "lean"))))
+                                 merged-formal-models-early)))
+                 (has-repro-pass?
+                  (pair? (filter (lambda (w)
+                                   (and (object? w)
+                                        (eq? (opt-slot w 'base-repro-failed? #f) #t)
+                                        (eq? (opt-slot w 'patch-repro-passed? #f) #t)))
+                                 (opt-slot input 'repro-witnesses '()))))
+                 (evs (if has-qnt-pass? (cons "ev:quint-itf" evs) evs))
+                 (evs (if has-lean-pass? (cons "ev:lean-proof" evs) evs))
+                 (evs (if has-repro-pass? (cons "ev:repro-witness" evs) evs))
+                 (evs (append (filter-map (lambda (m)
+                                            (and (object? m)
+                                                 (eq? (opt-slot m 'passed? #f) #t)
+                                                 (opt-slot m 'model-id #f)))
+                                          merged-formal-models-early)
+                              evs)))
+            (delete-duplicates/hash evs)))
+         (ascent-overlay
+          ((.get DeVerificationMonitoring evaluate-ai-ascent-overlay)
+           rules-org: raw-ascent-rules-org
+           rules-sexp: raw-ascent-rules-sexp
+           enabled-subdomains: de-config-enabled-subs
+           active-signals: (opt-slot input 'open-edb-signals '())
+           observed-evidence: observed-overlay-evidence))
+         (ascent-overlay-valid? (and (.ref ascent-overlay 'valid?)
+                                     (.ref ascent-overlay 'anti-downgrade-intact?)))
+         (combined-config-subs
+          (delete-duplicates/hash
+           (append de-config-enabled-subs
+                   (.ref ascent-overlay 'tuned-priority-subdomains))))
          (de-subdomains-spec
           (cond
-           ((and (pair? de-config-enabled-subs)
+           ((and (pair? combined-config-subs)
                  (or (not (non-empty-string? raw-de-subdomains-spec))
                      (equal? (string-downcase raw-de-subdomains-spec) "discover")))
-            (string-join de-config-enabled-subs ","))
-           ((pair? de-config-enabled-subs)
-            (string-append raw-de-subdomains-spec "," (string-join de-config-enabled-subs ",")))
+            (string-join combined-config-subs ","))
+           ((pair? combined-config-subs)
+            (string-append raw-de-subdomains-spec "," (string-join combined-config-subs ",")))
            (else raw-de-subdomains-spec)))
+         (effective-required-lenses
+          (delete-duplicates/hash
+           (append required-lenses (.ref ascent-overlay 'tuned-lenses))))
          (ai-explicit-mods
           (delete-duplicates/hash
            (append dag-explicit-mods
@@ -946,7 +1011,7 @@
                (changed-paths := changed-paths)
                (forbidden-prefixes := (let ((p (opt-slot input 'forbidden-prefixes '())))
                                         (if (null? p) '(".agents/aita/" ".aitia/") p)))
-               (required-lenses := required-lenses)
+               (required-lenses := effective-required-lenses)
                (ai-reports := merged-ai-reports)
                (conversation-bound? := (and (opt-slot input 'conversation-bound? #f) #t))
                (human-approved? := (and (opt-slot input 'human-approved? #f) #t))
@@ -961,13 +1026,16 @@
          (choice-sol
           (solve-review-finite-choice
            ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved?
-           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?) (not dyn-dag-admitted?) (not de-config-valid?))))
+           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?)
+               (not dyn-dag-admitted?) (not de-config-valid?) (not ascent-overlay-valid?))))
          (tc (.get diff-res temporal-causality))
          (competing-hyps (.get tc competing-hypotheses))
-         (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid?)
+         (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted?
+                                    de-config-valid? ascent-overlay-valid?)
                              (.get ascent-res epistemic-status)
                              "Refuted"))
-         (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid? (.get ascent-res admissible?)))
+         (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted?
+                           de-config-valid? ascent-overlay-valid? (.get ascent-res admissible?)))
          (staged-clean? (= (.get diff-res staged-findings-count) 0))
          (world-count (.get choice-sol world-count))
          (unique-fenced-world?
@@ -978,11 +1046,31 @@
                                 unique-fenced-world?
                                 human-approved?
                                 staged-clean?))
+         (q-fams (.ref resolved-de-config 'quint-families))
+         (raw-recs (.get de-proj recommended-formal-models))
+         (filtered-recs
+          (if (pair? q-fams)
+            (let ((matched
+                   (filter (lambda (r)
+                             (let ((hay (string-downcase
+                                         (string-append (opt-slot r 'module-id "") " "
+                                                        (opt-slot r 'quint-model "") " "
+                                                        (opt-slot r 'lean-module "")))))
+                               (pair? (filter (lambda (fam) (str-has? hay (string-downcase fam)))
+                                              q-fams))))
+                           raw-recs)))
+              (if (pair? matched) matched raw-recs))
+            raw-recs))
          (recs (take-at-most
-                (.get de-proj recommended-formal-models)
+                filtered-recs
                 (if (or (.get de-proj explicit-selection?)
                         (not (equal? (opt-slot de-proj 'subdomain-toggle-spec "auto") "auto")))
                   12 10)))
+         (cfg-explicit? (not (equal? (.ref resolved-de-config 'source-format) "none")))
+         (quint-discharged? (and (member "ev:quint-itf" observed-overlay-evidence) #t))
+         (lean-discharged? (and (member "ev:lean-proof" observed-overlay-evidence) #t))
+         (emit-quint-template? (or (not cfg-explicit?) (.ref resolved-de-config 'quint-enabled?)))
+         (emit-lean-template? (or (not cfg-explicit?) (.ref resolved-de-config 'lean-enabled?)))
          ;; Token-budgeted progressive self-discovery: emit full grammar/template on Turn 1
          ;; (`discover`), on any invalid plan/choice (`selfHealing`), or on `deep-spec`;
          ;; omit bulky grammar/template on Turn 2+ valid plans to save ~60% LLM tokens!
@@ -991,6 +1079,7 @@
               (not plan-valid?)
               (not yuanxu-valid?)
               (not de-config-valid?)
+              (not ascent-overlay-valid?)
               (not requested-choice)
               (equal? requested-choice "discover")
               (equal? disclosure "deep-spec")))
@@ -998,6 +1087,11 @@
                    repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
          (self-healing
           (cond
+           ((not ascent-overlay-valid?)
+            (.o (rejected-choice := (or requested-choice "discover"))
+                (message := (string-append "AI ASCENT overlay refused (Core Floor anti-downgrade): "
+                                           (string-join (.ref ascent-overlay 'violations) "; ")))
+                (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices))))
            ((not de-config-valid?)
             (.o (rejected-choice := (or requested-choice "discover"))
                 (message := (string-append "Invalid declarative DE config (`deConfigSexp`/`deConfigOrg`/`deConfig`): "
@@ -1080,22 +1174,48 @@
          (de-config-schema-proj
           (and (or emit-teaching-kit? (not de-config-valid?))
                ((.get DeVerificationMonitoring project-de-config-schema) DeDefaultConfig)))
+         (enforced-formal-obs
+          (let* ((obs '())
+                 (obs (if (and (.ref resolved-de-config 'quint-enabled?) (not quint-discharged?))
+                        (cons (string-append "de-config:quint-required:" (.ref resolved-de-config 'quint-bound)) obs)
+                        obs))
+                 (obs (if (and (.ref resolved-de-config 'lean-enabled?) (not lean-discharged?))
+                        (cons "de-config:lean-required:zero-sorry" obs)
+                        obs)))
+            obs))
+         (merged-open-obligations
+          (delete-duplicates/hash
+           (append (.get ascent-res open-obligations)
+                   (.ref ascent-overlay 'open-obligations)
+                   enforced-formal-obs)))
+         (merged-supported-obligations
+          (delete-duplicates/hash
+           (append (.get ascent-res supported-obligations)
+                   (.ref ascent-overlay 'discharged-obligations))))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
                  (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b)))
                  (b (if de-config-valid? b (cons "invalid-declarative-de-config" b)))
+                 (b (if (.ref ascent-overlay 'anti-downgrade-intact?) b
+                        (cons "ascent-overlay-anti-downgrade-refused" b)))
+                 (b (if (.ref ascent-overlay 'valid?) b
+                        (cons "invalid-ascent-overlay" b)))
                  (b (if dyn-dag-admitted? b (cons "dynamic-verification-dag-refused" b))))
-            b)))
+            (delete-duplicates/hash b))))
     (.o (:: @ FunflowReviewFrontier.)
-        (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid?))
+        (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted?
+                                  de-config-valid? ascent-overlay-valid?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
         (de-monitoring-projection := de-proj)
         (de-config-resolution := resolved-de-config)
+        (de-config-quint-discharged? := quint-discharged?)
+        (de-config-lean-discharged? := lean-discharged?)
         (de-config-schema := de-config-schema-proj)
+        (ascent-overlay-evaluation := ascent-overlay)
         (engineering-metrics := eng-metrics)
         (org-contract := org-contract-proj)
         (org-dossier-validation := org-dossier-validation)
@@ -1104,8 +1224,8 @@
         (world-count := world-count)
         (admissible? := (and choice-valid? admissible?))
         (fenced-tail-admitted? := fenced-admitted?)
-        (open-obligations := (.get ascent-res open-obligations))
-        (supported-obligations := (.get ascent-res supported-obligations))
+        (open-obligations := merged-open-obligations)
+        (supported-obligations := merged-supported-obligations)
         (blockers := merged-blockers)
         (competing-hypotheses := competing-hyps)
         (ascent-choice-solution := choice-sol)
@@ -1119,10 +1239,10 @@
         (sexp-plan-template := (if emit-teaching-kit?
                                  (render-sexp-plan-template repo-hint base-ref target-repo changed-paths recs)
                                  #f))
-        (quint-overlay-template := (if emit-teaching-kit?
+        (quint-overlay-template := (if (and emit-teaching-kit? emit-quint-template?)
                                      (render-quint-overlay-template recs)
                                      #f))
-        (lean-overlay-template := (if emit-teaching-kit?
+        (lean-overlay-template := (if (and emit-teaching-kit? emit-lean-template?)
                                     (render-lean-overlay-template recs)
                                     #f))
         (choices := choices)

@@ -18,6 +18,95 @@ const DEFAULT_CATALOG_REL_PATH: &str = "catalog/engineering-library.org";
 const RULE_ID_CONTRACT_REL_PATH: &str = "catalog/rule-id-contract.org";
 const ORG_DOSSIER_CONTRACT_REL_PATH: &str = "catalog/org-dossier-contract.org";
 const MAX_CATALOG_BYTES: usize = 262_144;
+const MAX_PROJECT_DE_CONFIG_BYTES: usize = 65_536;
+
+/// Raw target-project DE configuration snapshot (Layer 2 in NixOS precedence:
+/// `DE Defaults (enable: #f)` < `Target Project Config` < `AI Runtime Overlay`).
+/// Rust ONLY cold-reads bounded raw text; Scheme parses, merges, and validates.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct TargetProjectDeConfig {
+    pub(crate) format: &'static str,
+    pub(crate) source_rel_path: &'static str,
+    pub(crate) raw_text: String,
+}
+
+/// Cold-read an optional target-project DE configuration file from `repo_dir`
+/// (read-only, symlink-safe, bounded `<= 64 KiB`, zero repo mutation).
+pub(crate) fn load_target_project_de_config(repo_dir: &Path) -> Option<TargetProjectDeConfig> {
+    const CANDIDATES: &[(&str, &str)] = &[
+        (".aitia/de-config.org", "org"),
+        ("de-config.org", "org"),
+        (".aitia/de-config.sexp", "sexp"),
+        ("de-config.sexp", "sexp"),
+        (".aitia/de-config.json", "json"),
+        ("de-config.json", "json"),
+    ];
+    for &(rel_path, format) in CANDIDATES {
+        let file_path = repo_dir.join(rel_path);
+        let Ok(meta) = std::fs::symlink_metadata(&file_path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            continue;
+        }
+        let Ok(len) = usize::try_from(meta.len()) else {
+            continue;
+        };
+        if len == 0 || len > MAX_PROJECT_DE_CONFIG_BYTES {
+            continue;
+        }
+        if let Ok(raw_text) = std::fs::read_to_string(&file_path) {
+            return Some(TargetProjectDeConfig {
+                format,
+                source_rel_path: rel_path,
+                raw_text,
+            });
+        }
+    }
+    None
+}
+
+fn bound_token_to_max_steps(text: &str) -> Option<u32> {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("bound.exhaustive") {
+        Some(24)
+    } else if lower.contains("bound.deep") {
+        Some(16)
+    } else if lower.contains("bound.standard") {
+        Some(10)
+    } else if lower.contains("bound.quick") {
+        Some(6)
+    } else {
+        None
+    }
+}
+
+/// Pure transport helper extracting the declarative `quint.bound` max-steps
+/// ceiling (AI overlay > project config) for `run_ephemeral_quint_overlay`.
+pub(crate) fn extract_quint_bound_max_steps_hint(
+    req: &serde_json::Value,
+    project_cfg: Option<&TargetProjectDeConfig>,
+) -> Option<u32> {
+    if let Some(b) = req.get("quintBound").and_then(serde_json::Value::as_str)
+        && let Some(steps) = bound_token_to_max_steps(b)
+    {
+        return Some(steps);
+    }
+    for key in ["deConfigSexp", "deConfigOrg"] {
+        if let Some(s) = req.get(key).and_then(serde_json::Value::as_str)
+            && let Some(steps) = bound_token_to_max_steps(s)
+        {
+            return Some(steps);
+        }
+    }
+    if let Some(cfg) = req.get("deConfig") {
+        let serialized = cfg.to_string();
+        if let Some(steps) = bound_token_to_max_steps(&serialized) {
+            return Some(steps);
+        }
+    }
+    project_cfg.and_then(|p| bound_token_to_max_steps(&p.raw_text))
+}
 
 /// Raw `.org` DE library catalog + declarative contract snapshots resolved from a Git REV or live worktree.
 #[derive(Clone, Debug, Eq, PartialEq)]
