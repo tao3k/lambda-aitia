@@ -93,6 +93,7 @@ jobs:
     env:
       GERBIL_PATH: ${{ github.workspace }}/agentic-ai-lab/.gerbil
       GERBIL_LOADPATH: ${{ github.workspace }}/agentic-ai-lab/.gerbil/lib
+      CORCXXFLAGS_GAMBUILD: -pipe -foptimize-sibling-calls -D___SINGLE_HOST_LIMIT=512
     steps:
       - name: Checkout Aitia dependency declaration
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -127,7 +128,8 @@ jobs:
           git submodule update --init core
           python3 packages/automation/install_gerbil_release.py "$RUNNER_TEMP/gerbil-release"
           source "$RUNNER_TEMP/gerbil-release/activate"
-          export GAMBOPT="${GAMBOPT:+${GAMBOPT},}max-heap=2G,debug=q"
+          # Hard ceiling 4G: never relax further; investigate/optimize if exceeded.
+          export GAMBOPT="${GAMBOPT:+${GAMBOPT},}max-heap=4G,debug=q"
           printf 'GAMBOPT=%s\n' "$GAMBOPT" >> "$GITHUB_ENV"
           test -x "$(gxi -e '(display (path-expand "gsc" (path-expand "~~bin")))')"
           cores=$(nproc)
