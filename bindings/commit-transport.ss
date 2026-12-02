@@ -971,6 +971,56 @@
       (hash-put! obj 'deDynamicMatchedModules (list->vector (.ref dp 'de-dynamic-matched-modules))))
     obj))
 
+(def (extract-repo-source-samples input)
+  (filter-map
+   (lambda (row)
+     (and (hash-table? row)
+          (let ((p (hash-get row "path"))
+                (t (hash-get row "text")))
+            (and (string? p) (string? t) (cons p t)))))
+   (optional-json-list input "repoSourceSamples")))
+
+(def (adp-hotspot->json h)
+  (hash (path (.ref h 'path))
+        (line (.ref h 'line))
+        (language (.ref h 'language))
+        (ruleId (.ref h 'rule-id))
+        (pathology (.ref h 'pathology))
+        (severity (.ref h 'severity))
+        (deModule (.ref h 'de-module))
+        (excerpt (.ref h 'excerpt))
+        (inFocus (.ref h 'in-focus?))))
+
+(def (engineering-metrics->json em)
+  (hash (schema (.ref em 'schema))
+        (deLibraryRev (.ref em 'de-library-rev))
+        (deCatalogDigest (.ref em 'de-catalog-digest))
+        (deCatalogTotalModules (.ref em 'de-catalog-total-modules))
+        (deCatalogActivatedModules (.ref em 'de-catalog-activated-modules))
+        (deCatalogCoveragePct (.ref em 'de-catalog-coverage-pct))
+        (filesScanned (.ref em 'files-scanned))
+        (totalLocScanned (.ref em 'total-loc-scanned))
+        (languagesDetected (list->vector (.ref em 'languages-detected)))
+        (adpFindingsTotal (.ref em 'adp-findings-total))
+        (adpDensityPerKloc (.ref em 'adp-density-per-kloc))
+        (adpByPathology (list->hash-table (.ref em 'adp-by-pathology)))
+        (adpByRule (list->hash-table (.ref em 'adp-by-rule)))
+        (adpTopHotspots (list->vector (map adp-hotspot->json (.ref em 'adp-top-hotspots))))
+        (adpTriggeredDeModules (list->vector (.ref em 'adp-triggered-de-modules)))
+        (robustnessGrade (.ref em 'robustness-grade))
+        (formalModelsVerified (.ref em 'formal-models-verified))
+        (confirmedReproWitnesses (.ref em 'confirmed-repro-witnesses))
+        (diffFindingsCount (.ref em 'diff-findings-count))
+        (ninePillarScorecard
+         (list->vector
+          (map (lambda (row)
+                 (hash (pillarId (car row))
+                       (name (cadr row))
+                       (status (caddr row))
+                       (evidence (cadddr row))))
+               (.ref em 'nine-pillar-scorecard))))
+        (actionAuthorized (.ref em 'action-authorized?))))
+
 (def (aitia-review-flow-step-payload payload)
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
@@ -1017,6 +1067,7 @@
                   de-library-rev: (or (hash-get input "deLibraryRev") "")
                   de-catalog-digest: (or (hash-get input "deCatalogDigest") "")
                   de-catalog-source: (or (hash-get input "deCatalogSource") "")
+                  repo-source-samples: (extract-repo-source-samples input)
                   pending-oracles: (optional-json-list input "pendingOracles")
                   coordinator-claimed-admit?: (eq? (hash-get input "coordinatorClaimedAdmit") #t)))
              (res (step-fn req))
@@ -1030,6 +1081,8 @@
              (qnt-t (.get res quint-overlay-template))
              (lean-t (.get res lean-overlay-template))
              (de-proj (.get res de-monitoring-projection))
+             (eng-metrics (and (memq 'engineering-metrics (.all-slots res))
+                               (.ref res 'engineering-metrics)))
              (dyn-dag (.get res dynamic-dag-evaluation))
              (emit-kit? (.get res emit-teaching-kit?))
              (out
@@ -1087,6 +1140,8 @@
           (hash-put! out 'dslGrammar (list->vector dsl-g)))
         (when de-proj
           (hash-put! out 'deMonitoringProjection (de-monitoring-projection->json de-proj)))
+        (when eng-metrics
+          (hash-put! out 'engineeringMetrics (engineering-metrics->json eng-metrics)))
         (when dyn-dag
           (hash-put! out 'dynamicDagEvaluation (dynamic-dag-evaluation->json dyn-dag)))
         (when sexp-t

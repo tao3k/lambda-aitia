@@ -71,6 +71,10 @@
   entry-id: ""
   module-id: ""
   title: ""
+  pathology: ""
+  mutability: ""
+  g2-class: ""
+  severity: "medium"
   languages: '()
   nl-triggers: '()
   path-tokens: '()
@@ -106,6 +110,10 @@
           (entry-id := (or (hash-get props "ID") (string-append "de-mod:" mid)))
           (module-id := mid)
           (title := title)
+          (pathology := (or (hash-get props "PATHOLOGY") ""))
+          (mutability := (or (hash-get props "MUTABILITY") ""))
+          (g2-class := (or (hash-get props "G2_CLASS") ""))
+          (severity := (or (hash-get props "SEVERITY") "medium"))
           (languages := (map string-downcase (split-csv (or (hash-get props "LANGUAGES") ""))))
           (nl-triggers := (split-csv (or (hash-get props "NL_TRIGGERS") "")))
           (path-tokens := (map string-downcase (split-csv (or (hash-get props "PATH_TOKENS") ""))))

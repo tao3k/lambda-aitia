@@ -15,6 +15,7 @@ pub(crate) mod governance;
 pub(crate) mod grpc_gateway;
 pub(crate) mod merkle;
 mod push;
+pub(crate) mod repo_source_sampler;
 pub(crate) mod repro_sandbox;
 pub(crate) mod review;
 pub(crate) mod sidecar;

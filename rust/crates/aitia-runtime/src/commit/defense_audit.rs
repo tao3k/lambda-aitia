@@ -380,6 +380,19 @@ pub(crate) fn run_review_flow_step_json(
         payload.insert("deCatalogSource".to_owned(), json!(snap.catalog_source));
     }
 
+    // Cold-sample bounded production source files for Scheme's deterministic
+    // repo-wide AI Anti-Defensive-Programming (ADP) & Nine-Pillar Metrics engine.
+    if !payload.contains_key("repoSourceSamples") {
+        let samples = super::repo_source_sampler::sample_repo_sources_for_adp(
+            repo_dir,
+            &focus_paths,
+            &files_vec,
+        );
+        if !samples.is_empty() {
+            payload.insert("repoSourceSamples".to_owned(), Value::Array(samples));
+        }
+    }
+
     let archive_vault = req
         .get("vaultDir")
         .and_then(Value::as_str)

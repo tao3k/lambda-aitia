@@ -28,6 +28,7 @@
                  relational-program-query)
         (only-in "../../interface.ss" DeVerificationMonitoring)
         "de-org-catalog.ss"
+        "repo-adp-metrics.ss"
         "diff-governance.ss"
         "sidecar-audit.ss")
 
@@ -834,6 +835,14 @@
                    (list (opt-slot input 'nl-query "")
                          (if parsed-plan (.get parsed-plan scenario) "")))
            " "))
+         (repo-source-samples (opt-slot input 'repo-source-samples '()))
+         (pre-adp-metrics
+          (scan-repo-sources-adp-metrics
+           repo-source-samples changed-paths
+           (opt-slot input 'de-library-rev "")
+           (opt-slot input 'de-catalog-digest "")
+           0 0 0 0 0))
+         (adp-triggered-mods (.ref pre-adp-metrics 'adp-triggered-de-modules))
          (de-catalog-org (opt-slot input 'de-catalog-org-text #f))
          (de-proj
           (if (non-empty-string? de-catalog-org)
@@ -846,7 +855,7 @@
              nl-query-text
              changed-paths
              (opt-slot input 'open-edb-signals '())
-             dag-explicit-mods)
+             (delete-duplicates/hash (append dag-explicit-mods adp-triggered-mods)))
             base-de-proj))
          (yuanxu-valid? (.get de-proj yuanxu-valid?))
          (dyn-dag-eval
@@ -985,6 +994,18 @@
               (rule-packs-applied := (.get diff-res rule-packs-applied))
               (core-floor-preserved? := (.get diff-res core-floor-preserved?))
               (funflow-receipts-count := (.get diff-res funflow-receipts-count))))
+         (eng-metrics
+          (scan-repo-sources-adp-metrics
+           repo-source-samples
+           changed-paths
+           (opt-slot input 'de-library-rev "")
+           (opt-slot input 'de-catalog-digest "")
+           (opt-slot de-proj 'de-catalog-entry-count 0)
+           (length (opt-slot de-proj 'de-dynamic-matched-modules '()))
+           (length (filter (lambda (m) (and (object? m) (eq? (opt-slot m 'passed? #f) #t)))
+                           merged-formal-models))
+           (length (.get ascent-res confirmed-repro-witnesses))
+           (.get diff-res total-findings)))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
@@ -998,6 +1019,7 @@
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
         (de-monitoring-projection := de-proj)
+        (engineering-metrics := eng-metrics)
         (dynamic-dag-evaluation := dyn-dag-eval)
         (epistemic-status := epistemic-status)
         (world-count := world-count)
