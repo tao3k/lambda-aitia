@@ -34,39 +34,41 @@
   '(supersedes superseded-by amends amended-by relates-to
     refines-rfc implements-rfc))
 
-(def (ADR-text? value)
-  (and (string? value) (> (string-length value) 0)))
-(def (ADR-date? value)
-  (and (string? value)
-       (= (string-length value) 10)
-       (char=? (string-ref value 4) #\-)
-       (char=? (string-ref value 7) #\-)
-       (every char-numeric?
-              (map (lambda (index) (string-ref value index))
-                   '(0 1 2 3 5 6 8 9)))))
-(def (ADR-status? value) (if (memq value +ADR-statuses+) #t #f))
-(def (ADR-link-relation? value)
+(def (ADR-text? value) => :boolean
+  (if (and (string? value) (> (string-length value) 0)) #t #f))
+(def (ADR-date? value) => :boolean
+  (if (and (string? value)
+           (= (string-length value) 10)
+           (char=? (string-ref value 4) #\-)
+           (char=? (string-ref value 7) #\-)
+           (every char-numeric?
+                  (map (lambda (index) (string-ref value index))
+                       '(0 1 2 3 5 6 8 9))))
+    #t #f))
+(def (ADR-status? value) => :boolean
+  (if (memq value +ADR-statuses+) #t #f))
+(def (ADR-link-relation? value) => :boolean
   (if (memq value +ADR-link-relations+) #t #f))
-(def (ADR-option-disposition? value)
+(def (ADR-option-disposition? value) => :boolean
   (if (memq value '(undecided chosen rejected)) #t #f))
-(def (ADR-consequence-sentiment? value)
+(def (ADR-consequence-sentiment? value) => :boolean
   (if (memq value '(positive negative neutral)) #t #f))
 
 ;;; Pure schema construction: no CLOS class registry or parent mutation.
-(def (ADR-record-type identity direct-slots: (fields '()))
+(def (ADR-record-type (identity : :symbol) direct-slots: (fields '()))
   (.cc (apply Record (apply append fields)) identity: identity))
-(def (ADR-type-member? descriptor value)
-  (and (object? value)
-       (memq (.get descriptor proto) (compute-precedence-list! value))
-       (element? descriptor value)
-       #t))
+(def (ADR-type-member? descriptor value) => :boolean
+  (if (and (object? value)
+           (memq (.get descriptor proto) (compute-precedence-list! value))
+           (element? descriptor value))
+    #t #f))
 
-(def (text-slot name)
+(def (text-slot (name : :symbol))
   (list (make-keyword name) (list (.cc Type. sexp: name '.element? ADR-text?))))
-(def (predicate-slot name predicate)
+(def (predicate-slot (name : :symbol) (predicate : :procedure))
   (list (make-keyword name) (list (.cc Type. sexp: name '.element? predicate))))
-(def (ADR-text-list? input-values)
-  (and (list? input-values) (every ADR-text? input-values)))
+(def (ADR-text-list? input-values) => :boolean
+  (if (and (list? input-values) (every ADR-text? input-values)) #t #f))
 
 (def ADRLink
   (ADR-record-type 'aitia/ADR-link
@@ -90,12 +92,12 @@
     (list (predicate-slot 'sentiment ADR-consequence-sentiment?)
           (text-slot 'statement))))
 
-(def (ADR-link-list? input-values)
-  (and (list? input-values) (every ADR-link? input-values)))
-(def (ADR-option-list? input-values)
-  (and (list? input-values) (every ADR-option? input-values)))
-(def (ADR-consequence-list? input-values)
-  (and (list? input-values) (every ADR-consequence? input-values)))
+(def (ADR-link-list? input-values) => :boolean
+  (if (and (list? input-values) (every ADR-link? input-values)) #t #f))
+(def (ADR-option-list? input-values) => :boolean
+  (if (and (list? input-values) (every ADR-option? input-values)) #t #f))
+(def (ADR-consequence-list? input-values) => :boolean
+  (if (and (list? input-values) (every ADR-consequence? input-values)) #t #f))
 
 (def ADRRecord
   (ADR-record-type 'aitia/ADR-record

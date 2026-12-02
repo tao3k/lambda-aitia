@@ -42,11 +42,11 @@
            (for-each (lambda (row) (hash-put! effective (car row) (cdr row))) declared)
            effective))))
 
-(def (parse-project-json source)
+(def (parse-project-json (source : :string))
   (string->json source
     (JSONReadOptions key-as-symbol: #t object-as-hash: #t array-as-vector: #t)))
 
-(def (decode-project-config defaults source)
+(def (decode-project-config defaults (source : :string))
   (resolve-project-config defaults (parse-project-json source)))
 
 ;; Keep arrays and explicit scalar values intact when converting JSON objects
@@ -58,7 +58,7 @@
                         (hash->list value)))
     value))
 
-(def (extend-project-config defaults declaration source)
+(def (extend-project-config defaults declaration (source : :string))
   (let (overlay (parse-project-json source))
     (and (object? declaration) (hash-table? overlay)
          (resolve-project-config defaults
@@ -66,7 +66,7 @@
 
 ;; Work selection belongs to the declaration owner. The runtime only
 ;; dispatches the operation identities returned by this projection.
-(def (project-checks effective)
+(def (project-checks (effective :~ hash-table?))
   (let* ((services (hash-get effective 'services))
          (sysml (hash-get services 'sysml))
          (assurance (hash-get services 'assurance)))
@@ -78,7 +78,7 @@
           '("assurance.replay") '())))))
 
 ;; Program policy is distinct from long-running service selection.
-(def (project-commit-settings effective)
+(def (project-commit-settings (effective :~ hash-table?))
   (let* ((programs (hash-get effective 'programs))
          (jj (and programs (hash-get programs 'jj))))
     (and jj (hash-get jj 'enable) (hash-ref jj 'settings))))

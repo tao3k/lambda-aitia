@@ -58,11 +58,11 @@
       (error "invalid ADR decision record" identity status))
     record))
 
-(def (ADR-status-transition? current-status next-status)
+(def (ADR-status-transition? current-status next-status) => :boolean
   (case current-status
     ((proposed) (if (memq next-status '(accepted rejected)) #t #f))
     ((accepted) (if (memq next-status '(deprecated superseded)) #t #f))
-    ((deprecated) (eq? next-status 'superseded))
+    ((deprecated) (if (eq? next-status 'superseded) #t #f))
     (else #f)))
 
 (def (copy-record record status date revision links)
