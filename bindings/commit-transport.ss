@@ -836,7 +836,10 @@
                       (focusPaths (hash (type "array") (items (hash (type "string"))) (description "Optional list of repo-relative source file paths discovered via `workspace_search` during a read-only repository review with no local Git diff. Validated inside the target repository and merged into `changedPaths` so matching verification modules activate automatically.")))
                       (nlQuery (hash (type "string") (description "Optional natural-language software engineering hypothesis or concern (e.g. 'bounded cache negative capacity and missing key pop contract' or 'C memory self-assignment use-after-free') used to dynamically trigger matching Deterministic Engineering `.org` library modules and Quint/Lean bases without rebuilding Aitia.")))
                       (deLibraryRev (hash (type "string") (description "Optional Git revision (commit SHA, tag, `HEAD`, or `WORKTREE`) of the Deterministic Engineering library catalog to load dynamically for this audit step.")))
-                      (deSubdomains (hash (type "string") (description "AI-driven on-demand DE subdomain activation (default `discover` activates 0 modules and emits `deCatalogMenu` + `orgContract` with zero unsolicited alarms). After inspecting the target repository, pass the exact subdomains you need — e.g. `concurrency,adp-core`, `memory-safety`, `storage-durability`, or `all` — so matching formal models and subdomain probes activate strictly on AI demand.")))
+                      (deSubdomains (hash (type "string") (description "AI-driven on-demand DE subdomain activation (default `discover` activates 0 modules and emits `deCatalogMenu` + `orgContract` + `deConfigSchema` with zero unsolicited alarms). After inspecting the target repository, either pass `deConfigSexp`/`deConfigOrg`/`deConfig` (recommended NixOS-style declarative config) or pass exact subdomains here — e.g. `concurrency,adp-core`, `memory-safety`, `storage-durability`, or `all`.")))
+                      (deConfigSexp (hash (type "string") (description "Recommended NixOS-style declarative S-expression DE config enabling optional DE subdomains, modules, formal libraries (Quint/Lean + bounds), and languages on demand — e.g. `(de-config (subdomains (concurrency (enable #t)) (adp-core (enable #t))) (formal-libraries (quint (enable #t) (bound \"bound.standard\"))) (languages (rust (enable #t))))`. Validated natively by Yuanxu JSON Schema contract.")))
+                      (deConfigOrg (hash (type "string") (description "Recommended `.org` snippet containing `#+begin_src scheme :de-config` or `#+begin_src json :de-config` blocks extracted natively via Orgize AST and unified with `deConfigSexp`/`deConfig`.")))
+                      (deConfig (hash (type "object") (description "Optional JSON object (or JSON string) encoding NixOS-style optional DE configuration (`{subdomains:{...}, formalLibraries:{quint:{enable,bound,families}, lean:{enable,requireZeroSorry}}, languages:{...}}`), unified with `deConfigSexp` and `deConfigOrg` via Yuanxu `config-defaults` + JSON Schema contract.")))
                       (activateModules (hash (type "array") (items (hash (type "string"))) (description "Optional list of exact DE module IDs chosen by the AI from `deMonitoringProjection.deCatalogMenu` to activate on demand (e.g. `[\"async-cancellation-and-backpressure\", \"bounded-cache-invariants\"]`).")))
                       (orgDossierDraft (hash (type "string") (description "Optional `.org` detection dossier draft authored by the LLM; mechanically validated via DE's native Orgize `:org-contract` engine + `de.rule-id-contract.v1` + `de.detection-dossier.v1` (locks IDs, Rule-ID -> Subdomain -> Profile -> DE_MODULE bindings, section skeleton, and PR01-PR09 keys).")))
                       (reproWitnesses (hash (type "string") (description "Optional JSON array of machine-executed regression witness receipts evaluated by Aitia ASCENT")))
@@ -1054,6 +1057,23 @@
         (excerpt (.ref h 'excerpt))
         (inFocus (.ref h 'in-focus?))))
 
+(def (de-config-resolution->json (rc :~ object?))
+  (hash (valid (.ref rc 'valid?))
+        (schemaValidated (.ref rc 'schema-validated?))
+        (sourceFormat (.ref rc 'source-format))
+        (activationMode (.ref rc 'activation-mode))
+        (enabledSubdomains (list->vector (.ref rc 'enabled-subdomains)))
+        (enabledModules (list->vector (.ref rc 'enabled-modules)))
+        (formalLibraries
+         (hash (quint (hash (enable (.ref rc 'quint-enabled?))
+                            (bound (.ref rc 'quint-bound))
+                            (families (list->vector (.ref rc 'quint-families)))))
+               (lean (hash (enable (.ref rc 'lean-enabled?))
+                           (requireZeroSorry (.ref rc 'lean-require-zero-sorry?))
+                           (coreBases (list->vector (.ref rc 'lean-core-bases)))))))
+        (enabledLanguages (list->vector (.ref rc 'enabled-languages)))
+        (violations (list->vector (.ref rc 'violations)))))
+
 (def (org-contract->json (oc :~ object?))
   (hash (schema (.ref oc 'schema))
         (ruleContractId (.ref oc 'rule-contract-id))
@@ -1193,6 +1213,9 @@
                   de-rule-id-contract-org-text: (hash-get input "deRuleIdContractOrgText")
                   de-org-dossier-contract-org-text: (hash-get input "deOrgDossierContractOrgText")
                   de-subdomains: (or (hash-get input "deSubdomains") "discover")
+                  de-config-sexp: (hash-get input "deConfigSexp")
+                  de-config-org: (hash-get input "deConfigOrg")
+                  de-config-json: (hash-get input "deConfig")
                   activate-modules: (optional-json-list input "activateModules")
                   org-dossier-draft: (hash-get input "orgDossierDraft")
                   repo-source-samples: (extract-repo-source-samples input)
@@ -1209,6 +1232,10 @@
              (qnt-t (.get res quint-overlay-template))
              (lean-t (.get res lean-overlay-template))
              (de-proj (.get res de-monitoring-projection))
+             (de-cfg-res (and (memq 'de-config-resolution (.all-slots res))
+                              (.ref res 'de-config-resolution)))
+             (de-cfg-schema (and (memq 'de-config-schema (.all-slots res))
+                                 (.ref res 'de-config-schema)))
              (eng-metrics (and (memq 'engineering-metrics (.all-slots res))
                                (.ref res 'engineering-metrics)))
              (org-contract (and (memq 'org-contract (.all-slots res))
@@ -1272,6 +1299,10 @@
           (hash-put! out 'dslGrammar (list->vector dsl-g)))
         (when de-proj
           (hash-put! out 'deMonitoringProjection (de-monitoring-projection->json de-proj)))
+        (when de-cfg-res
+          (hash-put! out 'deConfigResolution (de-config-resolution->json de-cfg-res)))
+        (when de-cfg-schema
+          (hash-put! out 'deConfigSchema de-cfg-schema))
         (when eng-metrics
           (hash-put! out 'engineeringMetrics (engineering-metrics->json eng-metrics)))
         (when org-contract

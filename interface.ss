@@ -37,7 +37,14 @@
                  validate-org-dossier-draft
                  project-llm-org-contract)
         (only-in :deterministic-engineering/library/org-contracts/adp-metrics
-                 scan-repo-sources-adp-metrics))
+                 scan-repo-sources-adp-metrics)
+        (only-in :deterministic-engineering/library/org-contracts/config-resolver
+                 parse-de-config-org
+                 parse-de-config-sexp
+                 parse-de-config-json
+                 load-de-config-json-file
+                 resolve-de-config-overlay
+                 project-de-config-schema))
 
 (export DeDefaultConfig
         DeConfigInterface
@@ -69,4 +76,10 @@
       parse-org-dossier-contract: parse-de-org-dossier-contract
       validate-org-dossier-draft: validate-org-dossier-draft
       project-llm-org-contract: project-llm-org-contract
-      scan-repo-sources-adp-metrics: scan-repo-sources-adp-metrics))
+      scan-repo-sources-adp-metrics: scan-repo-sources-adp-metrics
+      parse-de-config-org: parse-de-config-org
+      parse-de-config-sexp: parse-de-config-sexp
+      parse-de-config-json: parse-de-config-json
+      load-de-config-json-file: load-de-config-json-file
+      resolve-de-config-overlay: resolve-de-config-overlay
+      project-de-config-schema: project-de-config-schema))

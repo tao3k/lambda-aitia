@@ -26,7 +26,7 @@
                  relational-choice-program
                  relational-choice-solve
                  relational-program-query)
-        (only-in "../../interface.ss" DeVerificationMonitoring)
+        (only-in "../../interface.ss" DeDefaultConfig DeVerificationMonitoring)
         "diff-governance.ss"
         "sidecar-audit.ss")
 
@@ -844,10 +844,34 @@
                    (list (opt-slot input 'nl-query "")
                          (if parsed-plan (.get parsed-plan scenario) "")))
            " "))
-         (de-subdomains-spec (opt-slot input 'de-subdomains "discover"))
+         (raw-de-subdomains-spec (opt-slot input 'de-subdomains "discover"))
+         (raw-de-config-org (opt-slot input 'de-config-org #f))
+         (raw-de-config-sexp (opt-slot input 'de-config-sexp #f))
+         (raw-de-config-json (opt-slot input 'de-config-json #f))
+         (resolved-de-config
+          ((.get DeVerificationMonitoring resolve-de-config-overlay)
+           base-config: DeDefaultConfig
+           config-org: raw-de-config-org
+           config-sexp: raw-de-config-sexp
+           config-json: raw-de-config-json
+           activate-modules: (delete-duplicates/hash
+                              (append dag-explicit-mods (opt-slot input 'activate-modules '())))))
+         (de-config-valid? (.ref resolved-de-config 'valid?))
+         (de-config-enabled-subs (.ref resolved-de-config 'enabled-subdomains))
+         (de-subdomains-spec
+          (cond
+           ((and (pair? de-config-enabled-subs)
+                 (or (not (non-empty-string? raw-de-subdomains-spec))
+                     (equal? (string-downcase raw-de-subdomains-spec) "discover")))
+            (string-join de-config-enabled-subs ","))
+           ((pair? de-config-enabled-subs)
+            (string-append raw-de-subdomains-spec "," (string-join de-config-enabled-subs ",")))
+           (else raw-de-subdomains-spec)))
          (ai-explicit-mods
           (delete-duplicates/hash
-           (append dag-explicit-mods (opt-slot input 'activate-modules '()))))
+           (append dag-explicit-mods
+                   (opt-slot input 'activate-modules '())
+                   (.ref resolved-de-config 'enabled-modules))))
          (raw-rule-contract-org (opt-slot input 'de-rule-id-contract-org-text #f))
          (raw-dossier-contract-org (opt-slot input 'de-org-dossier-contract-org-text #f))
          (rule-contract (and (non-empty-string? raw-rule-contract-org)
@@ -937,13 +961,13 @@
          (choice-sol
           (solve-review-finite-choice
            ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved?
-           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?) (not dyn-dag-admitted?))))
+           (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?) (not dyn-dag-admitted?) (not de-config-valid?))))
          (tc (.get diff-res temporal-causality))
          (competing-hyps (.get tc competing-hypotheses))
-         (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted?)
+         (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid?)
                              (.get ascent-res epistemic-status)
                              "Refuted"))
-         (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted? (.get ascent-res admissible?)))
+         (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid? (.get ascent-res admissible?)))
          (staged-clean? (= (.get diff-res staged-findings-count) 0))
          (world-count (.get choice-sol world-count))
          (unique-fenced-world?
@@ -966,6 +990,7 @@
           (or (not choice-valid?)
               (not plan-valid?)
               (not yuanxu-valid?)
+              (not de-config-valid?)
               (not requested-choice)
               (equal? requested-choice "discover")
               (equal? disclosure "deep-spec")))
@@ -973,6 +998,11 @@
                    repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
          (self-healing
           (cond
+           ((not de-config-valid?)
+            (.o (rejected-choice := (or requested-choice "discover"))
+                (message := (string-append "Invalid declarative DE config (`deConfigSexp`/`deConfigOrg`/`deConfig`): "
+                                           (string-join (.ref resolved-de-config 'violations) "; ")))
+                (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices))))
            ((not yuanxu-valid?)
             (.o (rejected-choice := (or requested-choice "discover"))
                 (message := (or (.get de-proj yuanxu-error) "Invalid Yuanxu `(yuanxu! ...)` declaration"))
@@ -1047,19 +1077,25 @@
                ((.get DeVerificationMonitoring project-llm-org-contract)
                 rule-contract dossier-contract
                 (opt-slot de-proj 'enabled-subdomains '()))))
+         (de-config-schema-proj
+          (and (or emit-teaching-kit? (not de-config-valid?))
+               ((.get DeVerificationMonitoring project-de-config-schema) DeDefaultConfig)))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
                  (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b)))
+                 (b (if de-config-valid? b (cons "invalid-declarative-de-config" b)))
                  (b (if dyn-dag-admitted? b (cons "dynamic-verification-dag-refused" b))))
             b)))
     (.o (:: @ FunflowReviewFrontier.)
-        (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted?))
+        (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted? de-config-valid?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
         (de-monitoring-projection := de-proj)
+        (de-config-resolution := resolved-de-config)
+        (de-config-schema := de-config-schema-proj)
         (engineering-metrics := eng-metrics)
         (org-contract := org-contract-proj)
         (org-dossier-validation := org-dossier-validation)
