@@ -103,7 +103,7 @@ jobs:
       - name: Resolve Lab from gerbil.pkg
         id: lab
         run: |
-          mapfile -t revisions < <(sed -nE 's/^[[:space:]]*depend: \("github.com\/tao3k\/agentic-ai-lab@([0-9a-f]{40})"\)\)[[:space:]]*$/\1/p' gerbil.pkg)
+          mapfile -t revisions < <(sed -nE 's/.*"github\.com\/tao3k\/agentic-ai-lab@([0-9a-f]{40})".*/\1/p' gerbil.pkg)
           test "${#revisions[@]}" -eq 1
           printf 'revision=%s\n' "${revisions[0]}" >> "$GITHUB_OUTPUT"
 
@@ -142,7 +142,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: agentic-ai-lab/.gerbil
-          key: lambda-aitia-gerbil-deps-v5-${{ runner.os }}-${{ runner.arch }}-${{ steps.lab.outputs.revision }}
+          key: lambda-aitia-gerbil-deps-v6-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gerbil.pkg') }}
 
       - name: Install Lab and Core dependencies
         if: steps.gerbil-package-cache.outputs.cache-hit != 'true'
@@ -185,6 +185,26 @@ jobs:
           gerbil env just build-test-support t/fixtures/testing/source-admission.ss
           printf 'GERBIL_LOADPATH=%s/.gerbil/lib:%s/dev/.gerbil/lib:%s:%s\n' \
             "$PWD" "$PWD" "$GITHUB_WORKSPACE" "$PWD" >> "$GITHUB_ENV"
+
+      - name: Build remaining declared dependencies from gerbil.pkg
+        run: |
+          mapfile -t deps < <(gxi -e '(for-each displayln (pgetq depend: (call-with-input-file "gerbil.pkg" read) (quote ())))')
+          for dep in "${deps[@]}"; do
+            pkg="${dep%@*}"
+            rev="${dep#*@}"
+            pkg_dir="$GERBIL_PATH/pkg/$pkg"
+            if [ -L "$pkg_dir" ]; then
+              continue
+            fi
+            if [ ! -d "$pkg_dir/.git" ]; then
+              mkdir -p "$(dirname "$pkg_dir")"
+              git clone --no-checkout "https://$pkg.git" "$pkg_dir"
+            fi
+            git -C "$pkg_dir" fetch --no-tags origin "$rev"
+            git -C "$pkg_dir" checkout --detach "$rev"
+            test -f "$pkg_dir/gerbil.pkg"
+            timeout --signal=TERM --kill-after=5s 1200s gerbil pkg build "$pkg"
+          done
 
       - name: Align gerbil-scheme-rust Scheme compiler package with rust/Cargo.lock
         run: |
