@@ -176,6 +176,57 @@ fn merge_validated_focus_paths(
     Ok(accepted)
 }
 
+fn discover_cargo_workspace_members(repo_dir: &Path) -> Vec<String> {
+    let cargo_toml = repo_dir.join("Cargo.toml");
+    let Ok(meta) = std::fs::symlink_metadata(&cargo_toml) else {
+        return Vec::new();
+    };
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 131_072 {
+        return Vec::new();
+    }
+    let Ok(raw) = std::fs::read_to_string(&cargo_toml) else {
+        return Vec::new();
+    };
+    let mut in_workspace = false;
+    let mut in_members = false;
+    let mut members = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && !trimmed.starts_with("[[") {
+            in_workspace = trimmed == "[workspace]";
+            in_members = false;
+            continue;
+        }
+        if !in_workspace {
+            continue;
+        }
+        let scan_part = if !in_members && trimmed.starts_with("members") && trimmed.contains('[') {
+            in_members = true;
+            trimmed.split_once('[').map_or("", |(_, rest)| rest)
+        } else if in_members {
+            trimmed
+        } else {
+            continue;
+        };
+        let mut rest = scan_part;
+        while let Some(open) = rest.find('"') {
+            let after_open = &rest[open + 1..];
+            let Some(close) = after_open.find('"') else {
+                break;
+            };
+            let entry = after_open[..close].trim();
+            if !entry.is_empty() && !entry.contains("..") && members.len() < 64 {
+                members.push(entry.to_owned());
+            }
+            rest = &after_open[close + 1..];
+        }
+        if scan_part.contains(']') {
+            in_members = false;
+        }
+    }
+    members
+}
+
 /// Single-entry progressive FunFlow Choice review step (`aitia review` / gRPC `StepReview`).
 ///
 /// Observes the repository natively via `gix` + `jj-lib`, reads sanitized diff surfaces and
@@ -288,6 +339,8 @@ pub(crate) fn run_review_flow_step_json(
 
     // Cold-read native Yuanxu `(yuanxu! ...)` project declaration from `init.ss`
     // (regular non-symlink file, <= 128 KiB, zero eval) when not passed explicitly.
+    // Skip non-DE project-internal `:test-dir` loaders (e.g. standalone Gerbil packages
+    // loading `./src`) so DE `auto-signal` + `focusPaths` still activate cleanly.
     if payload
         .get("yuanxuInitSexp")
         .and_then(Value::as_str)
@@ -300,6 +353,7 @@ pub(crate) fn run_review_flow_step_json(
             && meta.len() <= 131_072
             && let Ok(raw) = std::fs::read_to_string(&init_path)
             && raw.contains("(yuanxu!")
+            && (!raw.contains(":test-dir") || raw.contains("deterministic-engineering"))
         {
             payload.insert("yuanxuInitSexp".to_owned(), json!(raw));
             payload.insert("yuanxuInitSource".to_owned(), json!("init.ss"));
@@ -546,9 +600,16 @@ pub(crate) fn run_review_flow_step_json(
                 .map_err(|e| err(format!("Scheme review-flow step failed: {e}")))?
         }
     };
+    let cargo_workspace_members = discover_cargo_workspace_members(repo_dir);
     let mut out: Value = serde_json::from_str(&raw_response)?;
     if let Some(obj) = out.as_object_mut() {
         obj.insert("vcsObservation".to_owned(), serde_json::to_value(&vcs)?);
+        if !cargo_workspace_members.is_empty() {
+            obj.insert(
+                "cargoWorkspaceMembers".to_owned(),
+                json!(cargo_workspace_members),
+            );
+        }
         if let Some(exec) = overlay_exec {
             obj.insert("formalOverlayExecution".to_owned(), exec);
         }
