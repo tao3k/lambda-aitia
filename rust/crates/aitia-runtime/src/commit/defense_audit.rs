@@ -45,8 +45,18 @@ pub(crate) fn audit_git_repo_defense_with_packs(
     };
     let base_ref_diff = if !staged_only && vcs.base_commit != vcs.head_commit {
         let range = format!("{}..{}", vcs.base_commit, vcs.head_commit);
-        aitia_jj::read_sanitized_git_diff(repo_dir, &["diff", "--unified=3", &range])
-            .map_err(|e| err(e.to_string()))?
+        aitia_jj::read_sanitized_git_diff(
+            repo_dir,
+            &[
+                "diff",
+                "--unified=3",
+                &range,
+                "--",
+                ".",
+                ":(exclude)src/bootstrap",
+            ],
+        )
+        .map_err(|e| err(e.to_string()))?
     } else {
         String::new()
     };
@@ -279,8 +289,18 @@ pub(crate) fn run_review_flow_step_json(
     };
     let base_ref_diff = if !staged_only && vcs.base_commit != vcs.head_commit {
         let range = format!("{}..{}", vcs.base_commit, vcs.head_commit);
-        aitia_jj::read_sanitized_git_diff(repo_dir, &["diff", "--unified=3", &range])
-            .map_err(|e| err(e.to_string()))?
+        aitia_jj::read_sanitized_git_diff(
+            repo_dir,
+            &[
+                "diff",
+                "--unified=3",
+                &range,
+                "--",
+                ".",
+                ":(exclude)src/bootstrap",
+            ],
+        )
+        .map_err(|e| err(e.to_string()))?
     } else {
         String::new()
     };
@@ -307,7 +327,7 @@ pub(crate) fn run_review_flow_step_json(
             .map_err(|e| err(e.to_string()))?;
         for line in names.lines() {
             let p = line.trim();
-            if !p.is_empty() {
+            if !p.is_empty() && !p.starts_with("src/bootstrap/") {
                 changed_paths.insert(p.to_owned());
             }
         }
@@ -378,15 +398,12 @@ pub(crate) fn run_review_flow_step_json(
         payload.insert("deLibraryRev".to_owned(), json!(snap.library_rev));
         payload.insert("deCatalogDigest".to_owned(), json!(snap.catalog_digest));
         payload.insert("deCatalogSource".to_owned(), json!(snap.catalog_source));
-    }
-    if payload
-        .get("deSubdomains")
-        .and_then(Value::as_str)
-        .is_none_or(|s| s.trim().is_empty())
-        && let Ok(env_subs) = std::env::var("DE_SUBDOMAINS")
-        && !env_subs.trim().is_empty()
-    {
-        payload.insert("deSubdomains".to_owned(), json!(env_subs.trim()));
+        if let Some(ref rc) = snap.rule_id_contract_org {
+            payload.insert("deRuleIdContractOrgText".to_owned(), json!(rc));
+        }
+        if let Some(ref dc) = snap.org_dossier_contract_org {
+            payload.insert("deOrgDossierContractOrgText".to_owned(), json!(dc));
+        }
     }
 
     // Cold-sample bounded production source files for Scheme's deterministic

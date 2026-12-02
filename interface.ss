@@ -16,6 +16,9 @@
         (only-in :tao3k/yuanxu/configuration/json config-defaults)
         (rename-in (only-in :deterministic-engineering/config Config)
                    (Config DeDefaultConfig))
+        (only-in :deterministic-engineering/library/verification-flow/objects
+                 FormalMethodResponsibilityMatrix
+                 route-formal-method-for-obligation)
         (only-in :deterministic-engineering/library/verification-flow/monitoring-projection
                  DeModuleMonitoringCatalog
                  lookup-de-monitoring-spec
@@ -25,7 +28,19 @@
                  DeFormalLibraryCatalog
                  lookup-de-formal-library-entry
                  project-formal-library-catalog-for-modules
-                 evaluate-dynamic-verification-dag))
+                 evaluate-dynamic-verification-dag)
+        (only-in :deterministic-engineering/library/org-contracts/org-catalog
+                 parse-de-org-catalog
+                 resolve-de-subdomain-toggles
+                 subdomain-active-for-scanner?
+                 merge-dynamic-de-org-projection)
+        (only-in :deterministic-engineering/library/org-contracts/contract-validator
+                 parse-de-rule-id-contract
+                 parse-de-org-dossier-contract
+                 validate-org-dossier-draft
+                 project-llm-org-contract)
+        (only-in :deterministic-engineering/library/org-contracts/adp-metrics
+                 scan-repo-sources-adp-metrics))
 
 (export DeDefaultConfig
         DeConfigInterface
@@ -40,11 +55,23 @@
       merge: de-merge-user-config))
 
 (def DeVerificationMonitoring
-  (.o catalog: DeModuleMonitoringCatalog
+  (.o bind-these: #f
+      catalog: DeModuleMonitoringCatalog
       lookup-spec: lookup-de-monitoring-spec
       project-yuanxu-intent: project-yuanxu-init-intent
       project-monitoring: project-de-monitoring-from-yuanxu-intent
       formal-library-catalog: DeFormalLibraryCatalog
       lookup-formal-library: lookup-de-formal-library-entry
       project-formal-library: project-formal-library-catalog-for-modules
-      evaluate-dynamic-dag: evaluate-dynamic-verification-dag))
+      formal-method-matrix: FormalMethodResponsibilityMatrix
+      route-formal-method: route-formal-method-for-obligation
+      evaluate-dynamic-dag: evaluate-dynamic-verification-dag
+      parse-org-catalog: parse-de-org-catalog
+      resolve-subdomain-toggles: resolve-de-subdomain-toggles
+      subdomain-active-for-scanner?: subdomain-active-for-scanner?
+      merge-dynamic-org-projection: merge-dynamic-de-org-projection
+      parse-rule-id-contract: parse-de-rule-id-contract
+      parse-org-dossier-contract: parse-de-org-dossier-contract
+      validate-org-dossier-draft: validate-org-dossier-draft
+      project-llm-org-contract: project-llm-org-contract
+      scan-repo-sources-adp-metrics: scan-repo-sources-adp-metrics))

@@ -27,8 +27,6 @@
                  relational-choice-solve
                  relational-program-query)
         (only-in "../../interface.ss" DeVerificationMonitoring)
-        "de-org-catalog.ss"
-        "repo-adp-metrics.ss"
         "diff-governance.ss"
         "sidecar-audit.ss")
 
@@ -835,22 +833,25 @@
                    (list (opt-slot input 'nl-query "")
                          (if parsed-plan (.get parsed-plan scenario) "")))
            " "))
-         (de-subdomains-spec (opt-slot input 'de-subdomains "auto"))
-         (conc-scanner-enabled? (subdomain-active-for-scanner? de-subdomains-spec "concurrency"))
+         (de-subdomains-spec (opt-slot input 'de-subdomains "discover"))
+         (ai-explicit-mods
+          (delete-duplicates/hash
+           (append dag-explicit-mods (opt-slot input 'activate-modules '()))))
+         (raw-rule-contract-org (opt-slot input 'de-rule-id-contract-org-text #f))
+         (raw-dossier-contract-org (opt-slot input 'de-org-dossier-contract-org-text #f))
+         (rule-contract (and (non-empty-string? raw-rule-contract-org)
+                             ((.get DeVerificationMonitoring parse-rule-id-contract) raw-rule-contract-org)))
+         (dossier-contract (and (non-empty-string? raw-dossier-contract-org)
+                                ((.get DeVerificationMonitoring parse-org-dossier-contract) raw-dossier-contract-org)))
+         (scan-adp-fn (.get DeVerificationMonitoring scan-repo-sources-adp-metrics))
          (repo-source-samples (opt-slot input 'repo-source-samples '()))
-         (pre-adp-metrics
-          (scan-repo-sources-adp-metrics
-           repo-source-samples changed-paths
-           (opt-slot input 'de-library-rev "")
-           (opt-slot input 'de-catalog-digest "")
-           0 0 0 0 0
-           conc-scanner-enabled?
-           de-subdomains-spec '() '()))
-         (adp-triggered-mods (.ref pre-adp-metrics 'adp-triggered-de-modules))
          (de-catalog-org (opt-slot input 'de-catalog-org-text #f))
+         ;; STRICT AI-DRIVEN ACTIVATION: DE modules activate ONLY from AI's own
+         ;; explicit `deSubdomains`, `activateModules`, `nlQuery`, `verificationDag`,
+         ;; or `focusPaths` — NEVER from hardcoded static regexes!
          (de-proj
           (if (non-empty-string? de-catalog-org)
-            (merge-dynamic-de-org-projection
+            ((.get DeVerificationMonitoring merge-dynamic-org-projection)
              base-de-proj
              de-catalog-org
              (opt-slot input 'de-library-rev "")
@@ -859,9 +860,12 @@
              nl-query-text
              changed-paths
              (opt-slot input 'open-edb-signals '())
-             (delete-duplicates/hash (append dag-explicit-mods adp-triggered-mods))
+             ai-explicit-mods
              de-subdomains-spec)
             base-de-proj))
+         (active-subdomains (opt-slot de-proj 'enabled-subdomains '()))
+         (conc-scanner-enabled? (and (member "concurrency" active-subdomains) #t))
+         (stor-scanner-enabled? (and (member "storage-durability" active-subdomains) #t))
          (yuanxu-valid? (.get de-proj yuanxu-valid?))
          (dyn-dag-eval
           (and raw-verification-dag
@@ -1002,7 +1006,7 @@
               (core-floor-preserved? := (.get diff-res core-floor-preserved?))
               (funflow-receipts-count := (.get diff-res funflow-receipts-count))))
          (eng-metrics
-          (scan-repo-sources-adp-metrics
+          (scan-adp-fn
            repo-source-samples
            changed-paths
            (opt-slot input 'de-library-rev "")
@@ -1016,7 +1020,22 @@
            conc-scanner-enabled?
            (opt-slot de-proj 'subdomain-toggle-spec de-subdomains-spec)
            (opt-slot de-proj 'enabled-subdomains '())
-           (opt-slot de-proj 'disabled-subdomains '())))
+           (opt-slot de-proj 'disabled-subdomains '())
+           stor-scanner-enabled?
+           rule-contract
+           strip-code-only))
+         (org-dossier-draft (opt-slot input 'org-dossier-draft #f))
+         (org-dossier-validation
+          (and (non-empty-string? org-dossier-draft)
+               ((.get DeVerificationMonitoring validate-org-dossier-draft)
+                org-dossier-draft rule-contract dossier-contract)))
+         (org-contract-proj
+          (and (or rule-contract dossier-contract)
+               (or emit-teaching-kit?
+                   (and org-dossier-validation (not (.ref org-dossier-validation 'valid?))))
+               ((.get DeVerificationMonitoring project-llm-org-contract)
+                rule-contract dossier-contract
+                (opt-slot de-proj 'enabled-subdomains '()))))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
@@ -1031,6 +1050,8 @@
         (shared-prefix := shared-prefix)
         (de-monitoring-projection := de-proj)
         (engineering-metrics := eng-metrics)
+        (org-contract := org-contract-proj)
+        (org-dossier-validation := org-dossier-validation)
         (dynamic-dag-evaluation := dyn-dag-eval)
         (epistemic-status := epistemic-status)
         (world-count := world-count)

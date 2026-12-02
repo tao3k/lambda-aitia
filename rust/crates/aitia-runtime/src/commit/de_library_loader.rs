@@ -15,15 +15,19 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const DEFAULT_CATALOG_REL_PATH: &str = "catalog/engineering-library.org";
+const RULE_ID_CONTRACT_REL_PATH: &str = "catalog/rule-id-contract.org";
+const ORG_DOSSIER_CONTRACT_REL_PATH: &str = "catalog/org-dossier-contract.org";
 const MAX_CATALOG_BYTES: usize = 262_144;
 
-/// Raw `.org` DE library catalog snapshot resolved from a Git REV or live worktree.
+/// Raw `.org` DE library catalog + declarative contract snapshots resolved from a Git REV or live worktree.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DynamicDeOrgCatalogSnapshot {
     pub(crate) org_text: String,
     pub(crate) library_rev: String,
     pub(crate) catalog_digest: String,
     pub(crate) catalog_source: String,
+    pub(crate) rule_id_contract_org: Option<String>,
+    pub(crate) org_dossier_contract_org: Option<String>,
 }
 
 fn resolve_de_library_root() -> Option<PathBuf> {
@@ -66,15 +70,30 @@ fn run_git_capture(root: &Path, args: &[&str]) -> Option<String> {
     String::from_utf8(out.stdout).ok()
 }
 
-/// Resolve and cold-read `catalog/engineering-library.org` from `DE_LIBRARY_ROOT`
-/// at `requested_rev` (or `DE_LIBRARY_REV` env).
-///
-/// - When `rev` is unset or `"WORKTREE"`, reads the live file from disk (instant
-///   hot-reload with 0s rebuild) and annotates `library_rev` with `HEAD` (+ `-dirty`
-///   if the catalog has uncommitted changes).
-/// - When `rev` is a Git commit/ref/tag (e.g. `"HEAD"`, `"7ac2508"`, `"main"`),
-///   resolves the exact commit OID via `git rev-parse --verify <rev>^{commit}` and
-///   reads `<oid>:catalog/engineering-library.org` directly from the Git object DB.
+fn read_optional_org_from_worktree(root: &Path, rel_path: &str) -> Option<String> {
+    let file_path = root.join(rel_path);
+    let meta = std::fs::symlink_metadata(&file_path).ok()?;
+    if meta.file_type().is_symlink()
+        || !meta.is_file()
+        || usize::try_from(meta.len()).ok()? > MAX_CATALOG_BYTES
+    {
+        return None;
+    }
+    std::fs::read_to_string(&file_path).ok()
+}
+
+fn read_optional_org_from_git(root: &Path, full_oid: &str, rel_path: &str) -> Option<String> {
+    let blob_spec = format!("{full_oid}:{rel_path}");
+    let text = run_git_capture(root, &["show", &blob_spec])?;
+    if text.len() > MAX_CATALOG_BYTES {
+        return None;
+    }
+    Some(text)
+}
+
+/// Resolve and cold-read `catalog/engineering-library.org` (plus optional
+/// `catalog/rule-id-contract.org` and `catalog/org-dossier-contract.org`)
+/// from `DE_LIBRARY_ROOT` at `requested_rev` (or `DE_LIBRARY_REV` env).
 pub(crate) fn load_dynamic_de_org_catalog(
     requested_rev: Option<&str>,
 ) -> Option<DynamicDeOrgCatalogSnapshot> {
@@ -86,24 +105,19 @@ pub(crate) fn load_dynamic_de_org_catalog(
         .or_else(|| env_rev.as_deref().map(str::trim).filter(|s| !s.is_empty()))
         .unwrap_or("WORKTREE");
 
-    let (org_text, library_rev, catalog_source) =
+    let (org_text, library_rev, catalog_source, rule_id_contract_org, org_dossier_contract_org) =
         if effective_rev.eq_ignore_ascii_case("WORKTREE") {
-            let file_path = root.join(DEFAULT_CATALOG_REL_PATH);
-            let meta = std::fs::symlink_metadata(&file_path).ok()?;
-            if meta.file_type().is_symlink()
-                || !meta.is_file()
-                || usize::try_from(meta.len()).ok()? > MAX_CATALOG_BYTES
-            {
-                return None;
-            }
-            let text = std::fs::read_to_string(&file_path).ok()?;
+            let text = read_optional_org_from_worktree(&root, DEFAULT_CATALOG_REL_PATH)?;
+            let rule_contract = read_optional_org_from_worktree(&root, RULE_ID_CONTRACT_REL_PATH);
+            let dossier_contract =
+                read_optional_org_from_worktree(&root, ORG_DOSSIER_CONTRACT_REL_PATH);
             let head_oid = run_git_capture(&root, &["rev-parse", "--short=12", "HEAD"])
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "worktree".to_owned());
             let dirty = run_git_capture(
                 &root,
-                &["status", "--porcelain=v1", "--", DEFAULT_CATALOG_REL_PATH],
+                &["status", "--porcelain=v1", "--", "catalog"],
             )
             .is_some_and(|s| !s.trim().is_empty());
             let rev_label = if dirty {
@@ -115,6 +129,8 @@ pub(crate) fn load_dynamic_de_org_catalog(
                 text,
                 rev_label,
                 format!("worktree:{DEFAULT_CATALOG_REL_PATH}"),
+                rule_contract,
+                dossier_contract,
             )
         } else {
             if !is_safe_git_rev(effective_rev) {
@@ -127,16 +143,18 @@ pub(crate) fn load_dynamic_de_org_catalog(
             if full_oid.is_empty() {
                 return None;
             }
-            let blob_spec = format!("{full_oid}:{DEFAULT_CATALOG_REL_PATH}");
-            let text = run_git_capture(&root, &["show", &blob_spec])?;
-            if text.len() > MAX_CATALOG_BYTES {
-                return None;
-            }
+            let text = read_optional_org_from_git(&root, &full_oid, DEFAULT_CATALOG_REL_PATH)?;
+            let rule_contract =
+                read_optional_org_from_git(&root, &full_oid, RULE_ID_CONTRACT_REL_PATH);
+            let dossier_contract =
+                read_optional_org_from_git(&root, &full_oid, ORG_DOSSIER_CONTRACT_REL_PATH);
             let short_oid = &full_oid[..full_oid.len().min(12)];
             (
                 text,
                 short_oid.to_owned(),
                 format!("git:{short_oid}:{DEFAULT_CATALOG_REL_PATH}"),
+                rule_contract,
+                dossier_contract,
             )
         };
 
@@ -146,6 +164,8 @@ pub(crate) fn load_dynamic_de_org_catalog(
         library_rev,
         catalog_digest,
         catalog_source,
+        rule_id_contract_org,
+        org_dossier_contract_org,
     })
 }
 
