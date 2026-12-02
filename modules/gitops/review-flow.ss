@@ -835,13 +835,17 @@
                    (list (opt-slot input 'nl-query "")
                          (if parsed-plan (.get parsed-plan scenario) "")))
            " "))
+         (de-subdomains-spec (opt-slot input 'de-subdomains "auto"))
+         (conc-scanner-enabled? (subdomain-active-for-scanner? de-subdomains-spec "concurrency"))
          (repo-source-samples (opt-slot input 'repo-source-samples '()))
          (pre-adp-metrics
           (scan-repo-sources-adp-metrics
            repo-source-samples changed-paths
            (opt-slot input 'de-library-rev "")
            (opt-slot input 'de-catalog-digest "")
-           0 0 0 0 0))
+           0 0 0 0 0
+           conc-scanner-enabled?
+           de-subdomains-spec '() '()))
          (adp-triggered-mods (.ref pre-adp-metrics 'adp-triggered-de-modules))
          (de-catalog-org (opt-slot input 'de-catalog-org-text #f))
          (de-proj
@@ -855,7 +859,8 @@
              nl-query-text
              changed-paths
              (opt-slot input 'open-edb-signals '())
-             (delete-duplicates/hash (append dag-explicit-mods adp-triggered-mods)))
+             (delete-duplicates/hash (append dag-explicit-mods adp-triggered-mods))
+             de-subdomains-spec)
             base-de-proj))
          (yuanxu-valid? (.get de-proj yuanxu-valid?))
          (dyn-dag-eval
@@ -936,7 +941,9 @@
                                 staged-clean?))
          (recs (take-at-most
                 (.get de-proj recommended-formal-models)
-                (if (.get de-proj explicit-selection?) 8 4)))
+                (if (or (.get de-proj explicit-selection?)
+                        (not (equal? (opt-slot de-proj 'subdomain-toggle-spec "auto") "auto")))
+                  12 10)))
          ;; Token-budgeted progressive self-discovery: emit full grammar/template on Turn 1
          ;; (`discover`), on any invalid plan/choice (`selfHealing`), or on `deep-spec`;
          ;; omit bulky grammar/template on Turn 2+ valid plans to save ~60% LLM tokens!
@@ -1005,7 +1012,11 @@
            (length (filter (lambda (m) (and (object? m) (eq? (opt-slot m 'passed? #f) #t)))
                            merged-formal-models))
            (length (.get ascent-res confirmed-repro-witnesses))
-           (.get diff-res total-findings)))
+           (.get diff-res total-findings)
+           conc-scanner-enabled?
+           (opt-slot de-proj 'subdomain-toggle-spec de-subdomains-spec)
+           (opt-slot de-proj 'enabled-subdomains '())
+           (opt-slot de-proj 'disabled-subdomains '())))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))

@@ -29,3 +29,6 @@ bindings/python/src/lambda_aitia/_native/lib/
 *.ssxi.ss
 *.o[0-9]*
 *.gxc-complete
+
+# Local detection archives & sidecar data repositories
+.data/

@@ -379,6 +379,15 @@ pub(crate) fn run_review_flow_step_json(
         payload.insert("deCatalogDigest".to_owned(), json!(snap.catalog_digest));
         payload.insert("deCatalogSource".to_owned(), json!(snap.catalog_source));
     }
+    if payload
+        .get("deSubdomains")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty())
+        && let Ok(env_subs) = std::env::var("DE_SUBDOMAINS")
+        && !env_subs.trim().is_empty()
+    {
+        payload.insert("deSubdomains".to_owned(), json!(env_subs.trim()));
+    }
 
     // Cold-sample bounded production source files for Scheme's deterministic
     // repo-wide AI Anti-Defensive-Programming (ADP) & Nine-Pillar Metrics engine.

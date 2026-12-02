@@ -17,6 +17,7 @@
         (only-in :gerbil/core string-contains string-join string-prefix? string-suffix?)
         (only-in :std/list/list delete-duplicates/hash filter filter-map)
         (only-in :std/string/misc string-trim)
+        (only-in "de-concurrency-scanner.ss" scan-file-concurrency-hotspots)
         (only-in "diff-governance.ss" strip-code-only))
 
 (export AdpHotspot.
@@ -114,6 +115,9 @@
   de-catalog-total-modules: 0
   de-catalog-activated-modules: 0
   de-catalog-coverage-pct: 0
+  subdomain-toggle-spec: "auto"
+  enabled-subdomains: '()
+  disabled-subdomains: '()
   files-scanned: 0
   total-loc-scanned: 0
   languages-detected: '()
@@ -121,6 +125,8 @@
   adp-density-per-kloc: "0.00"
   adp-by-pathology: '()
   adp-by-rule: '()
+  concurrency-findings-total: 0
+  concurrency-by-rule: '()
   adp-top-hotspots: '()
   adp-triggered-de-modules: '()
   robustness-grade: "A"
@@ -214,7 +220,12 @@
                 (and (str-has? code "catch (...)") (str-has? code "return 0")))
         (emit! "ADP-P1-CPP-SILENT-CATCH" "P1-masking" "high" "adp-p1-silent-fallback-on-defect"))
       (when (str-has-any? code '("strcpy(" "strcat(" "sprintf(" "gets("))
-        (emit! "ADP-P2-C-UNBOUNDED-COPY" "P2-misplaced" "critical" "c-memory-lifecycle"))
+        (set! hits
+              (cons (mk-hotspot path line-num lang "ADP-P2-C-UNBOUNDED-COPY"
+                                "P2-misplaced" "critical" "c-memory-lifecycle"
+                                "unbounded C string API call (recommend bounded memcpy/snprintf with explicit capacity check)"
+                                in-focus?)
+                    hits)))
       (when (str-has? code "#define NDEBUG")
         (emit! "ADP-P4-FLOOR-SUPPRESSION" "P4-bloat" "high" "adp-p4-floor-weakening-and-test-suppression")))
 
@@ -226,7 +237,7 @@
         (emit! "ADP-P1-SCHEME-SILENT-CATCH" "P1-masking" "high" "adp-p1-silent-fallback-on-defect"))))
     (reverse hits)))
 
-(def (scan-one-file path text in-focus?)
+(def (scan-one-file path text in-focus? (concurrency-enabled? #t))
   (let ((lang (detect-source-lang path)))
     (if (not lang)
       (values 0 #f '())
@@ -237,7 +248,11 @@
              (findings '()))
         (let loop ((i 0))
           (if (>= i n)
-            (values n lang (reverse findings))
+            (let ((conc-hits
+                   (if concurrency-enabled?
+                     (scan-file-concurrency-hotspots path lang raw-vec stripped in-focus?)
+                     '())))
+              (values n lang (append (reverse findings) conc-hits)))
             (let* ((raw (vector-ref raw-vec i))
                    (code (vector-ref stripped i))
                    ;; 5-line backward window for multi-line bounded `.take(...)\n.read_to_end(...)`
@@ -311,13 +326,19 @@
       de-catalog-activated-modules
       formal-models-verified
       confirmed-repro-witnesses
-      diff-findings-count)
+      diff-findings-count
+      (concurrency-enabled? #t)
+      (subdomain-toggle-spec "auto")
+      (enabled-subdomains '())
+      (disabled-subdomains '()))
   (let ((total-loc 0)
         (files-scanned 0)
         (langs '())
         (all-findings '())
         (by-pathol (make-hash-table))
-        (by-rule (make-hash-table)))
+        (by-rule (make-hash-table))
+        (conc-by-rule (make-hash-table))
+        (conc-total 0))
     (hash-put! by-pathol "P1-masking" 0)
     (hash-put! by-pathol "P2-misplaced" 0)
     (hash-put! by-pathol "P3-over-blocking" 0)
@@ -328,7 +349,7 @@
          (let* ((p (car sample))
                 (txt (cdr sample))
                 (in-f? (and (member p focus-paths) #t)))
-           (let-values (((loc lang hits) (scan-one-file p txt in-f?)))
+           (let-values (((loc lang hits) (scan-one-file p txt in-f? concurrency-enabled?)))
              (when lang
                (set! files-scanned (+ files-scanned 1))
                (set! total-loc (+ total-loc loc))
@@ -339,11 +360,14 @@
                         (rid (.ref h 'rule-id)))
                     (hash-put! by-pathol pt (+ (or (hash-get by-pathol pt) 0) 1))
                     (hash-put! by-rule rid (+ (or (hash-get by-rule rid) 0) 1))
+                    (when (string-prefix? "CONC-" rid)
+                      (set! conc-total (+ conc-total 1))
+                      (hash-put! conc-by-rule rid (+ (or (hash-get conc-by-rule rid) 0) 1)))
                     (set! all-findings (cons h all-findings))))
                 hits))))))
      (if (list? source-samples) source-samples '()))
     (let* ((sorted-hits (list-sort hotspot-rank<? all-findings))
-           (top-hotspots (take-at-most sorted-hits 12))
+           (top-hotspots (take-at-most sorted-hits 16))
            (triggered-mods (delete-duplicates/hash
                             (filter non-empty-str?
                                     (map (lambda (h) (.ref h 'de-module)) top-hotspots))))
@@ -363,6 +387,9 @@
            (rule-alist
             (list-sort (lambda (a b) (> (cdr a) (cdr b)))
                        (hash->list by-rule)))
+           (conc-rule-alist
+            (list-sort (lambda (a b) (> (cdr a) (cdr b)))
+                       (hash->list conc-by-rule)))
            (nine-pillars
             (list
              (list "PR01" "adversarial-reflection"
@@ -370,20 +397,24 @@
                    (string-append "confirmed_repro_witnesses=" (number->string confirmed-repro-witnesses)))
              (list "PR02" "architectural-leverage"
                    (if (> (length top-hotspots) 1) "observed" "pending")
-                   (string-append "ranked_hotspots=" (number->string (length top-hotspots))))
+                   (string-append "ranked_hotspots=" (number->string (length top-hotspots))
+                                  " concurrency_hotspots=" (number->string conc-total)))
              (list "PR03" "scientific-measurement"
                    (if (> total-loc 0) "verified" "pending")
                    (string-append "files=" (number->string files-scanned)
                                   " loc=" (number->string total-loc)
                                   " adp_per_kloc=" density-str
+                                  " conc=" (number->string conc-total)
                                   " grade=" grade))
              (list "PR04" "zero-hardcoding"
                    (if (non-empty-str? de-library-rev) "verified" "observed")
-                   (string-append "de_library_rev=" (if (non-empty-str? de-library-rev) de-library-rev "static")))
+                   (string-append "de_library_rev=" (if (non-empty-str? de-library-rev) de-library-rev "static")
+                                  " subdomains=" subdomain-toggle-spec))
              (list "PR05" "repo-wide-root-cause-audit"
                    (if (>= files-scanned 4) "verified" (if (> files-scanned 0) "observed" "pending"))
                    (string-append "files_swept=" (number->string files-scanned)
-                                  " adp_findings=" (number->string total-findings)))
+                                  " adp_findings=" (number->string total-findings)
+                                  " conc_findings=" (number->string conc-total)))
              (list "PR06" "native-semantics-extension"
                    (if (> confirmed-repro-witnesses 0) "verified" "pending")
                    (string-append "languages=" (string-join (list-sort string<? (delete-duplicates/hash langs)) ",")))
@@ -400,6 +431,7 @@
                    (string-append "repo_adp_total=" (number->string total-findings)
                                   " P1=" (number->string p1-n)
                                   " P2=" (number->string p2-n)
+                                  " conc=" (number->string conc-total)
                                   " diff_g2=" (number->string diff-findings-count))))))
       (.o (:: @ EngineeringMetrics.)
           (de-library-rev := (or de-library-rev ""))
@@ -407,6 +439,9 @@
           (de-catalog-total-modules := de-catalog-total-modules)
           (de-catalog-activated-modules := de-catalog-activated-modules)
           (de-catalog-coverage-pct := cov-pct)
+          (subdomain-toggle-spec := subdomain-toggle-spec)
+          (enabled-subdomains := enabled-subdomains)
+          (disabled-subdomains := disabled-subdomains)
           (files-scanned := files-scanned)
           (total-loc-scanned := total-loc)
           (languages-detected := (list-sort string<? (delete-duplicates/hash langs)))
@@ -414,6 +449,8 @@
           (adp-density-per-kloc := density-str)
           (adp-by-pathology := pathol-alist)
           (adp-by-rule := rule-alist)
+          (concurrency-findings-total := conc-total)
+          (concurrency-by-rule := conc-rule-alist)
           (adp-top-hotspots := top-hotspots)
           (adp-triggered-de-modules := triggered-mods)
           (robustness-grade := grade)
