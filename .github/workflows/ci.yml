@@ -141,8 +141,10 @@ jobs:
         id: gerbil-package-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: agentic-ai-lab/.gerbil
-          key: lambda-aitia-gerbil-deps-v6-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gerbil.pkg') }}
+          path: |
+            agentic-ai-lab/.gerbil
+            agentic-ai-lab/dev/.gerbil
+          key: lambda-aitia-gerbil-deps-v7-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gerbil.pkg', 'rust/Cargo.lock') }}
 
       - name: Install Lab and Core dependencies
         if: steps.gerbil-package-cache.outputs.cache-hit != 'true'
@@ -159,34 +161,30 @@ jobs:
             fi
           '
 
-      - name: Save Gerbil package dependencies
-        if: steps.gerbil-package-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: agentic-ai-lab/.gerbil
-          key: ${{ steps.gerbil-package-cache.outputs.cache-primary-key }}
-
       - name: Build Lab prerequisites
         working-directory: agentic-ai-lab
         run: |
           test "$(git -C core rev-parse HEAD)" = "$(git rev-parse HEAD:core)"
           test -z "$(git -C core status --porcelain --untracked-files=all)"
-          gerbil env just build-core
           if [ "${{ steps.gerbil-package-cache.outputs.cache-hit }}" != "true" ]; then
+            gerbil env just build-core
             gerbil env gerbil interactive packages/automation/runtime-dependencies.ss --rebuild-core-dependents
+            gerbil env gerbil pkg link github.com/tao3k/agentic-ai-lab "$PWD"
+            # Gerbil emits the package manifest consumed by AITIA's build.
+            timeout --signal=TERM --kill-after=5s 1200s gerbil pkg build github.com/tao3k/agentic-ai-lab
+            # Compile declared Core/Lab module prerequisites (including temporal-causality's C-declare clock) and the test fixture Lambda Aitia imports.
+            gerbil env gxi -e '(import (only-in :clan/poo/object .call) (only-in :std/make make) (only-in "./init.ss" tao3k/agentic-ai-lab.init.exports)) (.call tao3k/agentic-ai-lab.init.exports .compile-selection (quote (YuanxuModules/json-schema modules/ai-agentic-context modules/temporal-causality)) (quote ()) (lambda (targets target-root) (make targets srcdir: target-root)) package-roots?: #t)'
+            gerbil env just build-library deps-dev
+            GERBIL_PATH="$PWD/dev/.gerbil" GERBIL_LOADPATH="$PWD/.gerbil/lib:$PWD/dev/.gerbil/lib" gxpkg build github.com/tao3k/asp-gerbil-scheme
+            gerbil env just build-test-support t/fixtures/testing/source-admission.ss
+          else
+            gerbil env gerbil pkg link github.com/tao3k/agentic-ai-lab "$PWD"
           fi
-          gerbil env gerbil pkg link github.com/tao3k/agentic-ai-lab "$PWD"
-          # Gerbil emits the package manifest consumed by AITIA's build.
-          timeout --signal=TERM --kill-after=5s 1200s gerbil pkg build github.com/tao3k/agentic-ai-lab
-          # Compile declared Core/Lab module prerequisites (including temporal-causality's C-declare clock) and the test fixture Lambda Aitia imports.
-          gerbil env gxi -e '(import (only-in :clan/poo/object .call) (only-in :std/make make) (only-in "./init.ss" tao3k/agentic-ai-lab.init.exports)) (.call tao3k/agentic-ai-lab.init.exports .compile-selection (quote (YuanxuModules/json-schema modules/ai-agentic-context modules/temporal-causality)) (quote ()) (lambda (targets target-root) (make targets srcdir: target-root)) package-roots?: #t)'
-          gerbil env just build-library deps-dev
-          GERBIL_PATH="$PWD/dev/.gerbil" GERBIL_LOADPATH="$PWD/.gerbil/lib:$PWD/dev/.gerbil/lib" gxpkg build github.com/tao3k/asp-gerbil-scheme
-          gerbil env just build-test-support t/fixtures/testing/source-admission.ss
           printf 'GERBIL_LOADPATH=%s/.gerbil/lib:%s/dev/.gerbil/lib:%s:%s\n' \
             "$PWD" "$PWD" "$GITHUB_WORKSPACE" "$PWD" >> "$GITHUB_ENV"
 
       - name: Build remaining declared dependencies from gerbil.pkg
+        if: steps.gerbil-package-cache.outputs.cache-hit != 'true'
         run: |
           mapfile -t deps < <(gxi -e '(for-each displayln (pgetq depend: (call-with-input-file "gerbil.pkg" read) (quote ())))')
           for dep in "${deps[@]}"; do
@@ -208,6 +206,7 @@ jobs:
           done
 
       - name: Align gerbil-scheme-rust Scheme compiler package with rust/Cargo.lock
+        if: steps.gerbil-package-cache.outputs.cache-hit != 'true'
         run: |
           mapfile -t revs < <(sed -nE 's/^source = "git\+https:\/\/github\.com\/tao3k\/gerbil-scheme-rust\?[^#]*#([0-9a-f]{40})"$/\1/p' rust/Cargo.lock | sort -u)
           test "${#revs[@]}" -eq 1
@@ -223,6 +222,15 @@ jobs:
           test -f "$pkg_dir/gerbil.pkg"
           gerbil pkg clean "$pkg"
           gerbil pkg build "$pkg"
+
+      - name: Save Gerbil package dependencies
+        if: steps.gerbil-package-cache.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            agentic-ai-lab/.gerbil
+            agentic-ai-lab/dev/.gerbil
+          key: ${{ steps.gerbil-package-cache.outputs.cache-primary-key }}
 
       - run: just check-scheme
 
