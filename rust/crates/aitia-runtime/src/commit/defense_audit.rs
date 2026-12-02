@@ -360,6 +360,26 @@ pub(crate) fn run_review_flow_step_json(
         }
     }
 
+    // Dynamically cold-load the Deterministic Engineering `.org` library catalog
+    // from `DE_LIBRARY_ROOT` at `deLibraryRev` / `DE_LIBRARY_REV` (zero rebuild!).
+    // Rust ONLY reads the raw `.org` bytes + resolved Git OID; Scheme parses & matches.
+    let de_catalog_snapshot = if payload
+        .get("deCatalogOrgText")
+        .and_then(Value::as_str)
+        .is_none_or(|s| s.trim().is_empty())
+    {
+        let requested_rev = req.get("deLibraryRev").and_then(Value::as_str);
+        super::de_library_loader::load_dynamic_de_org_catalog(requested_rev)
+    } else {
+        None
+    };
+    if let Some(ref snap) = de_catalog_snapshot {
+        payload.insert("deCatalogOrgText".to_owned(), json!(snap.org_text));
+        payload.insert("deLibraryRev".to_owned(), json!(snap.library_rev));
+        payload.insert("deCatalogDigest".to_owned(), json!(snap.catalog_digest));
+        payload.insert("deCatalogSource".to_owned(), json!(snap.catalog_source));
+    }
+
     let archive_vault = req
         .get("vaultDir")
         .and_then(Value::as_str)
@@ -624,6 +644,10 @@ pub(crate) fn run_review_flow_step_json(
                 "traceConformanceExecutions".to_owned(),
                 json!(trace_conformance_executions),
             );
+        }
+        if let Some(ref snap) = de_catalog_snapshot {
+            obj.insert("deLibraryRev".to_owned(), json!(snap.library_rev));
+            obj.insert("deCatalogDigest".to_owned(), json!(snap.catalog_digest));
         }
         obj.insert("actionAuthorized".to_owned(), json!(false));
     }

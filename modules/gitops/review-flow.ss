@@ -27,6 +27,7 @@
                  relational-choice-solve
                  relational-program-query)
         (only-in "../../interface.ss" DeVerificationMonitoring)
+        "de-org-catalog.ss"
         "diff-governance.ss"
         "sidecar-audit.ss")
 
@@ -813,14 +814,41 @@
                              (or (not requested-choice)
                                  (equal? requested-choice "")
                                  (if (member requested-choice +known-review-choices+) #t #f))))
-         (de-proj ((.get DeVerificationMonitoring project-monitoring)
-                   yuanxu-init-sexp: (opt-slot input 'yuanxu-init-sexp #f)
-                   yuanxu-init-source: (opt-slot input 'yuanxu-init-source "init.ss")
-                   target-repo: target-repo
-                   changed-paths: changed-paths
-                   open-edb-signals: (opt-slot input 'open-edb-signals '())))
-         (yuanxu-valid? (.get de-proj yuanxu-valid?))
+         (base-de-proj ((.get DeVerificationMonitoring project-monitoring)
+                        yuanxu-init-sexp: (opt-slot input 'yuanxu-init-sexp #f)
+                        yuanxu-init-source: (opt-slot input 'yuanxu-init-source "init.ss")
+                        target-repo: target-repo
+                        changed-paths: changed-paths
+                        open-edb-signals: (opt-slot input 'open-edb-signals '())))
          (raw-verification-dag (opt-slot input 'verification-dag #f))
+         (dag-explicit-mods
+          (let ((raw-m (and (hash-table? raw-verification-dag)
+                            (hash-get raw-verification-dag "deModules"))))
+            (cond
+             ((list? raw-m) (filter string? raw-m))
+             ((vector? raw-m) (filter string? (vector->list raw-m)))
+             (else '()))))
+         (nl-query-text
+          (string-join
+           (filter non-empty-string?
+                   (list (opt-slot input 'nl-query "")
+                         (if parsed-plan (.get parsed-plan scenario) "")))
+           " "))
+         (de-catalog-org (opt-slot input 'de-catalog-org-text #f))
+         (de-proj
+          (if (non-empty-string? de-catalog-org)
+            (merge-dynamic-de-org-projection
+             base-de-proj
+             de-catalog-org
+             (opt-slot input 'de-library-rev "")
+             (opt-slot input 'de-catalog-digest "")
+             (opt-slot input 'de-catalog-source "")
+             nl-query-text
+             changed-paths
+             (opt-slot input 'open-edb-signals '())
+             dag-explicit-mods)
+            base-de-proj))
+         (yuanxu-valid? (.get de-proj yuanxu-valid?))
          (dyn-dag-eval
           (and raw-verification-dag
                ((.get DeVerificationMonitoring evaluate-dynamic-dag) raw-verification-dag)))
