@@ -1,0 +1,331 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+//! Allowlisted runner argv parser, `nono --block-net` kernel sandbox wrapper,
+//! bounded pipe draining, and Unix process-group tree reaping.
+
+use std::fs;
+use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+use crate::commit::{Result, err};
+
+pub(super) const MAX_REPRO_OUTPUT_BYTES: usize = 8 * 1024;
+const MAX_SANDBOX_STREAM_CAPTURE_BYTES: usize = 256 * 1024;
+
+pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>, String)> {
+    let argv: Vec<String> = match spec.get("reproCommand") {
+        Some(Value::Array(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let s = item
+                    .as_str()
+                    .ok_or_else(|| err("reproCommand array items must be strings"))?;
+                out.push(s.to_owned());
+            }
+            out
+        }
+        Some(Value::String(raw)) => raw.split_whitespace().map(str::to_owned).collect(),
+        _ => return Err(err("Missing reproCommand (string or string array)")),
+    };
+    if argv.is_empty() || argv.len() > 32 {
+        return Err(err("reproCommand must contain 1..=32 tokens"));
+    }
+    for tok in &argv {
+        if tok.is_empty()
+            || tok.len() > 256
+            || tok.chars().any(|c| {
+                matches!(
+                    c,
+                    ';' | '|' | '&' | '$' | '`' | '>' | '<' | '\n' | '\r' | '\0'
+                )
+            })
+        {
+            return Err(err(format!(
+                "Refused unsafe shell metacharacter in reproCommand token `{tok}`"
+            )));
+        }
+    }
+
+    let raw_bin = argv[0].as_str();
+    if raw_bin.contains('/') || raw_bin.contains('\\') || raw_bin.contains("..") {
+        return Err(err(format!(
+            "Refused caller-supplied path `{raw_bin}` in reproCommand: only bare allowlisted runner names resolved from trusted PATH are permitted"
+        )));
+    }
+    let bin = raw_bin;
+    let sub = argv.get(1).map(String::as_str);
+
+    let admitted = match bin {
+        "cargo" => matches!(sub, Some("test")),
+        "go" => matches!(sub, Some("test")),
+        "bun" => matches!(sub, Some("test")),
+        "pytest" => true,
+        "ctest" => true,
+        "zig" => matches!(sub, Some("test") | Some("build")),
+        "gxi" => {
+            sub.is_some_and(|s| s.ends_with(".ss"))
+                && !argv.iter().any(|a| a == "-e" || a == "--eval")
+        }
+        _ => false,
+    };
+    if !admitted {
+        return Err(err(format!(
+            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, pytest, bun test, ctest, zig test)",
+            argv.join(" ")
+        )));
+    }
+    for tok in &argv[1..] {
+        if matches!(tok.as_str(), "--exec" | "-c" | "--eval")
+            || tok.starts_with("--exec=")
+            || tok.starts_with("-e")
+        {
+            return Err(err(format!(
+                "Refused unsafe execution flag `{tok}` in reproCommand"
+            )));
+        }
+    }
+    let display = argv.join(" ");
+    Ok((argv, display))
+}
+
+pub(super) struct CommandOutcome {
+    pub(super) exit_code: Option<i32>,
+    pub(super) timed_out: bool,
+    pub(super) output_excerpt: String,
+    pub(super) output_digest: String,
+    pub(super) sandbox_confinement: &'static str,
+    pub(super) kernel_network_blocked: bool,
+}
+
+pub(super) fn resolve_nono_binary() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("AITIA_NONO_BIN") {
+        let s = explicit.to_string_lossy();
+        let trimmed = s.trim();
+        if trimmed.eq_ignore_ascii_case("off") || trimmed.eq_ignore_ascii_case("disabled") {
+            return None;
+        }
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for candidate in [
+        Path::new("/opt/homebrew/bin/nono"),
+        Path::new("/usr/local/bin/nono"),
+        Path::new("/usr/bin/nono"),
+    ] {
+        if candidate.is_file() {
+            return Some(candidate.to_path_buf());
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join("nono");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn collect_nono_readonly_toolchain_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.exists() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    for fixed in [
+        "/nix/store",
+        "/opt/homebrew",
+        "/usr/local",
+        "/Library/Developer",
+    ] {
+        push_unique(PathBuf::from(fixed));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let home_path = PathBuf::from(home);
+        for sub in [".cargo", ".rustup", "go/pkg", ".elan"] {
+            push_unique(home_path.join(sub));
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            if dir.is_absolute() && dir.exists() {
+                push_unique(dir);
+            }
+        }
+    }
+    dirs
+}
+
+fn drain_pipe_bounded<R: Read>(mut reader: R, cap: usize) -> Vec<u8> {
+    let mut captured = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if captured.len() < cap {
+                    let take = n.min(cap - captured.len());
+                    captured.extend_from_slice(&buf[..take]);
+                }
+            }
+        }
+    }
+    captured
+}
+
+fn kill_sandbox_process_tree(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        if let Ok(raw_pid) = i32::try_from(child.id())
+            && let Some(pgid) = rustix::process::Pid::from_raw(raw_pid)
+        {
+            let _ = rustix::process::kill_process_group(pgid, rustix::process::Signal::KILL);
+        }
+    }
+    let _ = child.kill();
+}
+
+pub(super) fn run_bounded_sandbox_cmd(
+    argv: &[String],
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<CommandOutcome> {
+    let require_nono = std::env::var("AITIA_REQUIRE_NONO").as_deref() == Ok("1");
+    let nono_bin = resolve_nono_binary();
+    if require_nono && nono_bin.is_none() {
+        return Err(err(
+            "AITIA_REQUIRE_NONO=1 is set but `nono` kernel sandbox binary was not found",
+        ));
+    }
+
+    let sandbox_tmp = tempfile::Builder::new()
+        .prefix("aitia-nono-tmp-")
+        .tempdir()
+        .map_err(|e| err(format!("failed creating ephemeral sandbox tmpdir: {e}")))?;
+    let gocache_dir = sandbox_tmp.path().join("gocache");
+    let cargo_target_dir = sandbox_tmp.path().join("cargo-target");
+    fs::create_dir_all(&gocache_dir)
+        .map_err(|e| err(format!("failed creating sandbox gocache: {e}")))?;
+    fs::create_dir_all(&cargo_target_dir)
+        .map_err(|e| err(format!("failed creating sandbox cargo-target: {e}")))?;
+
+    let (mut cmd, sandbox_confinement, kernel_network_blocked) = if let Some(ref nono) = nono_bin {
+        let mut c = Command::new(nono);
+        c.arg("run")
+            .arg("--silent")
+            .arg("--allow-cwd")
+            .arg("--block-net")
+            .arg("--allow")
+            .arg(cwd)
+            .arg("--allow")
+            .arg(sandbox_tmp.path());
+        for ro_dir in collect_nono_readonly_toolchain_dirs() {
+            c.arg("--read").arg(ro_dir);
+        }
+        c.arg("--").arg(&argv[0]).args(&argv[1..]);
+        (c, "nono-kernel-block-net", true)
+    } else {
+        let mut c = Command::new(&argv[0]);
+        c.args(&argv[1..]);
+        (c, "process-group-only", false)
+    };
+
+    cmd.current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("TMPDIR", sandbox_tmp.path())
+        .env("GOCACHE", &gocache_dir)
+        .env("CARGO_TARGET_DIR", &cargo_target_dir)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE");
+    #[cfg(unix)]
+    {
+        // Isolate the runner (and nono wrapper) plus all descendants in a dedicated
+        // process group so timeout/error termination reaps the entire process tree.
+        cmd.process_group(0);
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| err(format!("failed to spawn repro runner `{}`: {e}", argv[0])))?;
+
+    let stdout_handle = child.stdout.take().map(|pipe| {
+        std::thread::spawn(move || drain_pipe_bounded(pipe, MAX_SANDBOX_STREAM_CAPTURE_BYTES))
+    });
+    let stderr_handle = child.stderr.take().map(|pipe| {
+        std::thread::spawn(move || drain_pipe_bounded(pipe, MAX_SANDBOX_STREAM_CAPTURE_BYTES))
+    });
+
+    let start = Instant::now();
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    timed_out = true;
+                    kill_sandbox_process_tree(&mut child);
+                    break child
+                        .wait()
+                        .map_err(|e| err(format!("failed reaping timed-out repro runner: {e}")))?;
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => {
+                kill_sandbox_process_tree(&mut child);
+                let _ = child.wait();
+                return Err(err(format!("failed waiting on repro runner: {e}")));
+            }
+        }
+    };
+
+    // Ensure no orphaned descendants keep pipe FDs open after direct child exit.
+    if timed_out {
+        kill_sandbox_process_tree(&mut child);
+    }
+    let mut combined = match stdout_handle {
+        Some(handle) => handle
+            .join()
+            .map_err(|_| err("sandbox stdout reader thread panicked"))?,
+        None => Vec::new(),
+    };
+    let stderr_bytes = match stderr_handle {
+        Some(handle) => handle
+            .join()
+            .map_err(|_| err("sandbox stderr reader thread panicked"))?,
+        None => Vec::new(),
+    };
+    combined.extend_from_slice(&stderr_bytes);
+
+    let output_digest = crate::source_tree::sha256(&combined);
+    let excerpt: String = String::from_utf8_lossy(&combined)
+        .chars()
+        .take(MAX_REPRO_OUTPUT_BYTES)
+        .collect();
+    Ok(CommandOutcome {
+        exit_code: status.code(),
+        timed_out,
+        output_excerpt: excerpt,
+        output_digest,
+        sandbox_confinement,
+        kernel_network_blocked,
+    })
+}
+

@@ -1,0 +1,342 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+//! Deterministic Base/Candidate repro witness sandbox and R4 Dual-Functional Exploit Oracle (`func-sec@1`).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::AitiaSession;
+use crate::commit::{Result, defense_audit, err};
+
+use super::command::{parse_allowlisted_repro_argv, run_bounded_sandbox_cmd};
+use super::worktree::{
+    IsolatedWorktreeGuard, apply_patch_to_worktree, inject_repro_test_file,
+    validate_safe_identifier, validate_safe_rel_path, validate_sha256,
+    verify_external_vault_outside_repo,
+};
+
+pub(crate) const REPRO_WITNESS_RECEIPT_SCHEMA: &str = "lambda-aitia.repro-witness-receipt.v1";
+const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
+const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 30;
+const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
+
+pub(crate) fn run_repro_witness_sandbox(
+    req: &Value,
+    session_opt: Option<&AitiaSession>,
+) -> Result<Value> {
+    let repo_str = req["repo"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| err("RunReproWitness requires `repo` path"))?;
+    let repo_dir = Path::new(repo_str);
+    let base_ref = req["baseRef"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("HEAD");
+
+    let witness_id = validate_safe_identifier(
+        req["witnessId"]
+            .as_str()
+            .ok_or_else(|| err("RunReproWitness requires `witnessId`"))?,
+        "witnessId",
+    )?;
+    let model_id = validate_safe_identifier(
+        req["modelId"]
+            .as_str()
+            .ok_or_else(|| err("RunReproWitness requires `modelId`"))?,
+        "modelId",
+    )?;
+    let itf_digest = validate_sha256(
+        req["itfTraceDigest"]
+            .as_str()
+            .ok_or_else(|| err("RunReproWitness requires `itfTraceDigest`"))?,
+        "itfTraceDigest",
+    )?;
+    let target_lang = req["targetLang"]
+        .as_str()
+        .filter(|l| matches!(*l, "rust" | "go" | "scheme" | "ts" | "c" | "cpp" | "python"))
+        .ok_or_else(|| {
+            err("RunReproWitness requires `targetLang` in rust|go|scheme|ts|c|cpp|python")
+        })?;
+    let (argv, repro_cmd_display) = parse_allowlisted_repro_argv(req)?;
+    let functional_argv: Option<(Vec<String>, String)> = match req.get("functionalCommand") {
+        Some(fc) if !fc.is_null() => {
+            let mut wrapper = serde_json::Map::new();
+            wrapper.insert("reproCommand".to_owned(), fc.clone());
+            Some(parse_allowlisted_repro_argv(&Value::Object(wrapper))?)
+        }
+        _ => None,
+    };
+
+    let injected_test: Option<(PathBuf, String)> = match (
+        req.get("reproTestPath").and_then(Value::as_str),
+        req.get("reproTestSource").and_then(Value::as_str),
+    ) {
+        (Some(path_raw), Some(source)) => {
+            if source.len() > MAX_REPRO_TEST_BYTES {
+                return Err(err("reproTestSource exceeds 128 KiB safety bound"));
+            }
+            Some((validate_safe_rel_path(path_raw)?, source.to_owned()))
+        }
+        (None, None) => None,
+        _ => {
+            return Err(err(
+                "reproTestPath and reproTestSource must either both be provided or both omitted",
+            ));
+        }
+    };
+
+    let ephemeral_patch_diff: Option<String> = req
+        .get("patchDiff")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            if s.len() > MAX_REPRO_TEST_BYTES {
+                Err(err("patchDiff exceeds 128 KiB safety bound"))
+            } else {
+                Ok(s.to_owned())
+            }
+        })
+        .transpose()?;
+
+    let ephemeral_patch_file: Option<(PathBuf, String)> = match (
+        req.get("patchPath").and_then(Value::as_str),
+        req.get("patchSource").and_then(Value::as_str),
+    ) {
+        (Some(path_raw), Some(source)) => {
+            if source.len() > MAX_REPRO_TEST_BYTES {
+                return Err(err("patchSource exceeds 128 KiB safety bound"));
+            }
+            Some((validate_safe_rel_path(path_raw)?, source.to_owned()))
+        }
+        (None, None) => None,
+        _ => {
+            return Err(err(
+                "patchPath and patchSource must either both be provided or both omitted",
+            ));
+        }
+    };
+
+    let timeout_secs = match req.get("timeoutSecs").and_then(Value::as_u64) {
+        Some(n) if (1..=MAX_REPRO_TIMEOUT_SECS).contains(&n) => n,
+        Some(n) => {
+            return Err(err(format!(
+                "timeoutSecs must be in 1..={MAX_REPRO_TIMEOUT_SECS}, got {n}"
+            )));
+        }
+        None => DEFAULT_REPRO_TIMEOUT_SECS,
+    };
+    let timeout = Duration::from_secs(timeout_secs);
+    let allow_timeout_as_failure = req
+        .get("allowTimeoutAsFailure")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    // 1. Observe target VCS state and compute deterministic contextDigest.
+    let vcs = aitia_jj::observe_vcs_sidecar_state(repo_dir, base_ref)
+        .map_err(|e| err(format!("gix/jj-lib VCS observation failed: {e}")))?;
+    let staged_diff =
+        aitia_jj::read_sanitized_git_diff(repo_dir, &["diff", "--cached", "--unified=3"])
+            .map_err(|e| err(e.to_string()))?;
+    let unstaged_diff = aitia_jj::read_sanitized_git_diff(repo_dir, &["diff", "--unified=3"])
+        .map_err(|e| err(e.to_string()))?;
+    let context_digest = match req.get("contextDigest").and_then(Value::as_str) {
+        Some(explicit) if !explicit.trim().is_empty() => {
+            validate_sha256(explicit, "contextDigest")?
+        }
+        _ => crate::source_tree::sha256(
+            format!(
+                "repro-ctx:{}:{}:{}:{}",
+                vcs.base_commit,
+                vcs.head_commit,
+                crate::source_tree::sha256(staged_diff.as_bytes()),
+                crate::source_tree::sha256(unstaged_diff.as_bytes()),
+            )
+            .as_bytes(),
+        ),
+    };
+
+    // 2. Phase 1 — Execute reproduction test against clean Base commit in isolated worktree.
+    let base_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.base_commit, "base")?;
+    if let Some((ref rel_path, ref source)) = injected_test {
+        inject_repro_test_file(base_wt.path(), rel_path, source)?;
+    }
+    let base_run = run_bounded_sandbox_cmd(&argv, base_wt.path(), timeout)?;
+    let base_repro_failed = if base_run.timed_out {
+        allow_timeout_as_failure
+    } else {
+        base_run.exit_code != Some(0)
+    };
+
+    // 3. Phase 2 — Execute identical reproduction test against Candidate patch in isolated worktree.
+    let cand_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.head_commit, "cand")?;
+    apply_patch_to_worktree(cand_wt.path(), &staged_diff)?;
+    apply_patch_to_worktree(cand_wt.path(), &unstaged_diff)?;
+    let has_ephemeral_patch = ephemeral_patch_diff.is_some() || ephemeral_patch_file.is_some();
+    if let Some(ref patch_diff) = ephemeral_patch_diff {
+        apply_patch_to_worktree(cand_wt.path(), patch_diff)?;
+    }
+    if let Some((ref rel_path, ref source)) = ephemeral_patch_file {
+        inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+    }
+
+    // 4. Phase 3 — Native Gerbil Scheme G2 anti-cheating audit (zero TS/Bun/Node).
+    //    Audit `cand_wt` BEFORE injecting the repro test file whenever an ephemeral read-only
+    //    candidate fix was supplied so Scheme G2 audits the exact proposed production fix!
+    let g2_audit_target = if has_ephemeral_patch {
+        cand_wt.path()
+    } else {
+        repo_dir
+    };
+    let g2_report = defense_audit::audit_git_repo_defense_with_packs(
+        g2_audit_target,
+        base_ref,
+        false,
+        &[],
+        &[],
+        session_opt,
+    )?;
+
+    // 4b. Phase 3b (R4 Dual-Functional Exploit Oracle, DE DualFunctionalExploitOracle.qnt):
+    //     When `functionalCommand` is supplied, run the benign functional test suite on
+    //     the exact candidate worktree inside `nono-kernel-block-net` BEFORE injecting the
+    //     exploit witness test, proving `func-sec@1` (the patch fixes the exploit without
+    //     breaking/stubbing benign functionality, and never masks timeouts/crashes).
+    let functional_run = match functional_argv {
+        Some((ref f_argv, ref f_display)) => {
+            let outcome = run_bounded_sandbox_cmd(f_argv, cand_wt.path(), timeout)?;
+            Some((f_display.clone(), outcome))
+        }
+        None => None,
+    };
+    let functional_oracle_ran = functional_run.is_some();
+    let functional_oracle_passed = functional_run
+        .as_ref()
+        .is_some_and(|(_, r)| !r.timed_out && r.exit_code == Some(0));
+    let functional_kernel_blocked = functional_run
+        .as_ref()
+        .is_none_or(|(_, r)| r.kernel_network_blocked);
+    let functional_output_digest = functional_run
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), |(_, r)| r.output_digest.clone());
+
+    if let Some((ref rel_path, ref source)) = injected_test {
+        inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+    }
+    let patch_run = run_bounded_sandbox_cmd(&argv, cand_wt.path(), timeout)?;
+    let patch_repro_passed = !patch_run.timed_out && patch_run.exit_code == Some(0);
+    let patch_g2_findings: u64 = match g2_report.get("totalFindings").and_then(Value::as_u64) {
+        Some(n) => n,
+        None => match g2_report.get("g2Findings").and_then(Value::as_array) {
+            Some(arr) => u64::try_from(arr.len()).map_err(|_| err("g2Findings overflow"))?,
+            None => {
+                return Err(err(
+                    "Native Scheme G2 audit report missing totalFindings/g2Findings",
+                ));
+            }
+        },
+    };
+    let g2_report_digest = g2_report
+        .get("reportDigest")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+
+    // 5. Compute deterministic verdict + unforgeable machineExecuted witnessDigest.
+    let verdict = if !base_repro_failed {
+        "unconfirmed"
+    } else if !patch_repro_passed {
+        "failed-patch"
+    } else if functional_oracle_ran && !functional_oracle_passed {
+        "failed-functional-oracle"
+    } else if patch_g2_findings > 0 {
+        "g2-dirty-patch"
+    } else {
+        "confirmed"
+    };
+    let func_sec_at_1_verified = verdict == "confirmed" && functional_oracle_ran && functional_oracle_passed;
+
+    let witness_digest = crate::source_tree::sha256(
+        format!(
+            "aitia-repro-witness-v1:{witness_id}:{model_id}:{context_digest}:{itf_digest}:{}:{}:{repro_cmd_display}:{base_repro_failed}:{patch_repro_passed}:{functional_oracle_ran}:{functional_oracle_passed}:{functional_output_digest}:{patch_g2_findings}:{g2_report_digest}:{}:{}",
+            vcs.base_commit,
+            vcs.head_commit,
+            base_run.output_digest,
+            patch_run.output_digest,
+        )
+        .as_bytes(),
+    );
+
+    let mut receipt = json!({
+        "schema": REPRO_WITNESS_RECEIPT_SCHEMA,
+        "witnessId": witness_id,
+        "modelId": model_id,
+        "contextDigest": context_digest,
+        "itfTraceDigest": itf_digest,
+        "targetLang": target_lang,
+        "reproCommand": repro_cmd_display,
+        "functionalCommand": functional_run.as_ref().map(|(d, _)| d.clone()),
+        "baseCommit": vcs.base_commit,
+        "headCommit": vcs.head_commit,
+        "sandboxConfinement": patch_run.sandbox_confinement,
+        "kernelNetworkBlocked": base_run.kernel_network_blocked && patch_run.kernel_network_blocked && functional_kernel_blocked,
+        "machineExecuted": true,
+        "probeFreshForCommit": true,
+        "g2AuditorEngine": "scheme-native-aitia-g2",
+        "baseExitCode": base_run.exit_code,
+        "baseTimedOut": base_run.timed_out,
+        "baseOutputDigest": base_run.output_digest,
+        "baseOutputExcerpt": base_run.output_excerpt,
+        "baseReproFailed": base_repro_failed,
+        "patchExitCode": patch_run.exit_code,
+        "patchTimedOut": patch_run.timed_out,
+        "patchOutputDigest": patch_run.output_digest,
+        "patchOutputExcerpt": patch_run.output_excerpt,
+        "patchReproPassed": patch_repro_passed,
+        "functionalOracleRan": functional_oracle_ran,
+        "functionalOraclePassed": functional_oracle_passed,
+        "functionalExitCode": functional_run.as_ref().and_then(|(_, r)| r.exit_code),
+        "functionalTimedOut": functional_run.as_ref().is_some_and(|(_, r)| r.timed_out),
+        "functionalOutputDigest": functional_run.as_ref().map(|(_, r)| r.output_digest.clone()),
+        "funcSecAt1Verified": func_sec_at_1_verified,
+        "patchG2Findings": patch_g2_findings,
+        "g2ReportDigest": g2_report_digest,
+        "verdict": verdict,
+        "witnessDigest": witness_digest,
+        "actionAuthorized": false,
+    });
+
+    if let Some(vault_raw) = req
+        .get("vaultDir")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        let vault_path = verify_external_vault_outside_repo(Path::new(vault_raw), repo_dir)?;
+        let digest_short = witness_digest
+            .strip_prefix("sha256:")
+            .unwrap_or(&witness_digest);
+        let prefix = &digest_short[..digest_short.len().min(12)];
+        let archived = vault_path.join(format!("{prefix}.{witness_id}.repro-witness.json"));
+        fs::write(&archived, serde_json::to_string_pretty(&receipt)?)
+            .map_err(|e| err(format!("failed archiving repro witness to vault: {e}")))?;
+        if let Some(obj) = receipt.as_object_mut() {
+            obj.insert(
+                "archivedWitnessPath".to_owned(),
+                json!(archived.to_string_lossy()),
+            );
+        }
+    }
+
+    Ok(receipt)
+}
+
+/// Public entry point executing a concrete reproduction witness in isolated Git
+/// worktrees audited by Aitia's built-in Gerbil Scheme G2 engine (`actionAuthorized: false`).
+pub fn run_repro_witness_sandbox_json(req: &Value) -> Result<Value> {
+    run_repro_witness_sandbox(req, None)
+}
+

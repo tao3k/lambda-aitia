@@ -540,6 +540,31 @@ pub(crate) fn get_review_tool_schema_json(session_opt: Option<&AitiaSession>) ->
     };
     let mut out: Value = serde_json::from_str(&raw_response)?;
     if let Some(obj) = out.as_object_mut() {
+        if let Some(props) = obj
+            .get_mut("parameters")
+            .and_then(Value::as_object_mut)
+            .and_then(|p| p.get_mut("properties"))
+            .and_then(Value::as_object_mut)
+        {
+            if let Some(tc) = props
+                .get_mut("traceConformanceSpecs")
+                .and_then(Value::as_object_mut)
+            {
+                tc.insert(
+                    "description".to_owned(),
+                    json!("Optional JSON array of bidirectional Model<->Code runtime trace conformance specs executed inside isolated detached Git worktrees confined by `nono --block-net` (zero mutation to target repo): [{traceId, modelId, targetLang, traceCommand, traceProbePath, traceProbeSource, requiredStateKeys, minTraceSteps, requireItfValueAlignment}]. Probe emits `@TRACE {json}` NDJSON lines; P4-T1 rejects constant-state snapshots (`stateTransitionCount == 0`) fail-closed, and P4-T2 (`requireItfValueAlignment: true`) enforces exact LCS step-level value alignment against `formalOverlayExecution.itfNormalizedStates` including the terminal counterexample witness."),
+                );
+            }
+            if let Some(rw) = props
+                .get_mut("reproWitnessSpecs")
+                .and_then(Value::as_object_mut)
+            {
+                rw.insert(
+                    "description".to_owned(),
+                    json!("Optional JSON array of live R4 Dual-Functional Exploit Oracle (`func-sec@1`) repro specs executed inside isolated detached Git worktrees confined by `nono --block-net` + native Scheme G2 audit (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted exploit/bug test argv), optional functionalCommand (allowlisted benign functional test argv proving patch does not break/stub features; fails closed as `failed-functional-oracle` on failure), reproTestPath, reproTestSource, and candidate fix via patchPath+patchSource or patchDiff}"),
+                );
+            }
+        }
         obj.insert("actionAuthorized".to_owned(), json!(false));
     }
     Ok(out)
