@@ -584,6 +584,14 @@ pub(crate) fn run_repro_witness_sandbox(
             err("RunReproWitness requires `targetLang` in rust|go|scheme|ts|c|cpp|python")
         })?;
     let (argv, repro_cmd_display) = parse_allowlisted_repro_argv(req)?;
+    let functional_argv: Option<(Vec<String>, String)> = match req.get("functionalCommand") {
+        Some(fc) if !fc.is_null() => {
+            let mut wrapper = serde_json::Map::new();
+            wrapper.insert("reproCommand".to_owned(), fc.clone());
+            Some(parse_allowlisted_repro_argv(&Value::Object(wrapper))?)
+        }
+        _ => None,
+    };
 
     let injected_test: Option<(PathBuf, String)> = match (
         req.get("reproTestPath").and_then(Value::as_str),
@@ -714,6 +722,29 @@ pub(crate) fn run_repro_witness_sandbox(
         session_opt,
     )?;
 
+    // 4b. Phase 3b (R4 Dual-Functional Exploit Oracle, DE DualFunctionalExploitOracle.qnt):
+    //     When `functionalCommand` is supplied, run the benign functional test suite on
+    //     the exact candidate worktree inside `nono-kernel-block-net` BEFORE injecting the
+    //     exploit witness test, proving `func-sec@1` (the patch fixes the exploit without
+    //     breaking/stubbing benign functionality, and never masks timeouts/crashes).
+    let functional_run = match functional_argv {
+        Some((ref f_argv, ref f_display)) => {
+            let outcome = run_bounded_sandbox_cmd(f_argv, cand_wt.path(), timeout)?;
+            Some((f_display.clone(), outcome))
+        }
+        None => None,
+    };
+    let functional_oracle_ran = functional_run.is_some();
+    let functional_oracle_passed = functional_run
+        .as_ref()
+        .is_some_and(|(_, r)| !r.timed_out && r.exit_code == Some(0));
+    let functional_kernel_blocked = functional_run
+        .as_ref()
+        .is_none_or(|(_, r)| r.kernel_network_blocked);
+    let functional_output_digest = functional_run
+        .as_ref()
+        .map_or_else(|| "none".to_owned(), |(_, r)| r.output_digest.clone());
+
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
     }
@@ -741,15 +772,18 @@ pub(crate) fn run_repro_witness_sandbox(
         "unconfirmed"
     } else if !patch_repro_passed {
         "failed-patch"
+    } else if functional_oracle_ran && !functional_oracle_passed {
+        "failed-functional-oracle"
     } else if patch_g2_findings > 0 {
         "g2-dirty-patch"
     } else {
         "confirmed"
     };
+    let func_sec_at_1_verified = verdict == "confirmed" && functional_oracle_ran && functional_oracle_passed;
 
     let witness_digest = crate::source_tree::sha256(
         format!(
-            "aitia-repro-witness-v1:{witness_id}:{model_id}:{context_digest}:{itf_digest}:{}:{}:{repro_cmd_display}:{base_repro_failed}:{patch_repro_passed}:{patch_g2_findings}:{g2_report_digest}:{}:{}",
+            "aitia-repro-witness-v1:{witness_id}:{model_id}:{context_digest}:{itf_digest}:{}:{}:{repro_cmd_display}:{base_repro_failed}:{patch_repro_passed}:{functional_oracle_ran}:{functional_oracle_passed}:{functional_output_digest}:{patch_g2_findings}:{g2_report_digest}:{}:{}",
             vcs.base_commit,
             vcs.head_commit,
             base_run.output_digest,
@@ -766,11 +800,13 @@ pub(crate) fn run_repro_witness_sandbox(
         "itfTraceDigest": itf_digest,
         "targetLang": target_lang,
         "reproCommand": repro_cmd_display,
+        "functionalCommand": functional_run.as_ref().map(|(d, _)| d.clone()),
         "baseCommit": vcs.base_commit,
         "headCommit": vcs.head_commit,
         "sandboxConfinement": patch_run.sandbox_confinement,
-        "kernelNetworkBlocked": base_run.kernel_network_blocked && patch_run.kernel_network_blocked,
+        "kernelNetworkBlocked": base_run.kernel_network_blocked && patch_run.kernel_network_blocked && functional_kernel_blocked,
         "machineExecuted": true,
+        "probeFreshForCommit": true,
         "g2AuditorEngine": "scheme-native-aitia-g2",
         "baseExitCode": base_run.exit_code,
         "baseTimedOut": base_run.timed_out,
@@ -782,6 +818,12 @@ pub(crate) fn run_repro_witness_sandbox(
         "patchOutputDigest": patch_run.output_digest,
         "patchOutputExcerpt": patch_run.output_excerpt,
         "patchReproPassed": patch_repro_passed,
+        "functionalOracleRan": functional_oracle_ran,
+        "functionalOraclePassed": functional_oracle_passed,
+        "functionalExitCode": functional_run.as_ref().and_then(|(_, r)| r.exit_code),
+        "functionalTimedOut": functional_run.as_ref().is_some_and(|(_, r)| r.timed_out),
+        "functionalOutputDigest": functional_run.as_ref().map(|(_, r)| r.output_digest.clone()),
+        "funcSecAt1Verified": func_sec_at_1_verified,
         "patchG2Findings": patch_g2_findings,
         "g2ReportDigest": g2_report_digest,
         "verdict": verdict,

@@ -207,6 +207,13 @@ pub(crate) fn verify_formal_evidence(
                     "Repro witness `{wid}` rejected: patchReproPassed must be true"
                 )));
             }
+            if witness["functionalOracleRan"].as_bool() == Some(true)
+                && witness["functionalOraclePassed"].as_bool() != Some(true)
+            {
+                return Err(err(format!(
+                    "Repro witness `{wid}` rejected: Dual-Functional Oracle functionalOraclePassed must be true"
+                )));
+            }
             let g2_count = witness["patchG2Findings"].as_u64().ok_or_else(|| {
                 err(format!(
                     "Repro witness `{wid}` missing integer patchG2Findings"
