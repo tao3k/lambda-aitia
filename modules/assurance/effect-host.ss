@@ -5,7 +5,7 @@
 ;;; Optional Cedar integration for a serialized local effect owner.
 ;;; The configured runtime operations evaluate policy and deliver the effect.
 ;;; Editable preflights, requests, tokens and reports never issue capabilities.
-(import (only-in :clan/poo/object .o .ref)
+(import (only-in :clan/poo/object .o .ref object?)
         (only-in :std/encoding/hex hex-decode)
         (only-in :std/hash/misc hash-remove!)
         (only-in :tao3k/yuanxu/module-system/feature/source-lock-feature source-lock-payload-digest)
@@ -30,13 +30,13 @@
       (error "effect Host requires its exact serialized owner"))
     (when (vector-ref state 7) (error "effect Host mutation during runtime handoff"))
     state))
-(def (instant state)
+(def (instant (state : :vector))
   (let (now ((vector-ref state 3)))
     (unless (and (exact-integer? now) (>= now (vector-ref state 8)))
       (error "effect Host clock must be monotonic and nonnegative"))
     (vector-set! state 8 now)
     now))
-(def (handoff state operation)
+(def (handoff (state : :vector) (operation : :procedure))
   (dynamic-wind
     (lambda () (vector-set! state 7 #t))
     operation
@@ -66,44 +66,47 @@
          (equal? (.ref grant 'epoch) (vector-ref issued 4))
          (equal? (agentic-ai-lab-authorized-effect-token-digest (.ref grant 'token))
                  (vector-ref issued 6)) issued)))
-(def (runtime-policy-current? state policy-id policy-revision binding)
-  (eq? #t
-       (handoff state
-         (lambda ()
-           ((vector-ref state 9)
-            (string-copy policy-id) (string-copy policy-revision)
-            (string-copy (.ref binding 'policy-digest))
-            (string-copy (.ref binding 'entity-digest)))))))
+(def (runtime-policy-current? (state : :vector) (policy-id : :string) (policy-revision : :string) (binding :~ object?)) => :boolean
+  (if (eq? #t
+           (handoff state
+             (lambda ()
+               ((vector-ref state 9)
+                (string-copy policy-id) (string-copy policy-revision)
+                (string-copy (.ref binding 'policy-digest))
+                (string-copy (.ref binding 'entity-digest))))))
+    #t #f))
 
-(def (current-grant state host grant)
+(def (current-grant (state : :vector) host grant)
   (let (issued (grant-entry host grant))
     (and (current? state issued grant) (grant-entry host grant))))
 
-(def (current? state issued grant)
-  (and issued
-       (= (vector-ref state 5) (vector-ref issued 4))
-       (< (instant state) (vector-ref issued 5))
-       (or (runtime-policy-current? state (vector-ref issued 8) (vector-ref issued 9)
-                                    (.ref (vector-ref issued 3) 'binding))
-           (begin
-             ;; An observed policy replacement permanently retires this grant.
-             (hash-remove! grants grant)
-             #f))
-       (assurance-host-cedar-request-current? (vector-ref issued 1) (vector-ref issued 2))
-       ;; Source validation may take time. Apply strict expiry to the same
-       ;; final instant passed to the token validator, whose endpoint is
-       ;; otherwise inclusive; an earlier clock sample must not authorize use.
-       (let (now (instant state))
-         (and (< now (vector-ref issued 5))
-              (.ref (agentic-ai-lab-authorized-effect-token-validate
-                     (vector-ref issued 3)
-                     (agentic-ai-lab-token-validation-context
-                      (.ref (vector-ref issued 3) 'semantic-root)
-                      (.ref (vector-ref issued 3) 'binding)
-                      now (vector-ref state 5) '())) 'accepted?)))))
-(def (assurance-effect-host-grant-current? host grant)
-  (let (state (entry host))
-    (and (current-grant state host grant) #t)))
+(def (current? (state : :vector) issued grant) => :boolean
+  (if (and issued
+           (= (vector-ref state 5) (vector-ref issued 4))
+           (< (instant state) (vector-ref issued 5))
+           (or (runtime-policy-current? state (vector-ref issued 8) (vector-ref issued 9)
+                                        (.ref (vector-ref issued 3) 'binding))
+               (begin
+                 ;; An observed policy replacement permanently retires this grant.
+                 (hash-remove! grants grant)
+                 #f))
+           (assurance-host-cedar-request-current? (vector-ref issued 1) (vector-ref issued 2))
+           ;; Source validation may take time. Apply strict expiry to the same
+           ;; final instant passed to the token validator, whose endpoint is
+           ;; otherwise inclusive; an earlier clock sample must not authorize use.
+           (let (now (instant state))
+             (and (< now (vector-ref issued 5))
+                  (.ref (agentic-ai-lab-authorized-effect-token-validate
+                         (vector-ref issued 3)
+                         (agentic-ai-lab-token-validation-context
+                          (.ref (vector-ref issued 3) 'semantic-root)
+                          (.ref (vector-ref issued 3) 'binding)
+                          now (vector-ref state 5) '())) 'accepted?))))
+    #t #f))
+(def (assurance-effect-host-grant-current? host grant) => :boolean
+  (if (let (state (entry host))
+        (and (current-grant state host grant) #t))
+    #t #f))
 
 (def (assurance-effect-host-authorize! host verification-host request)
   (let* ((state (entry host)) (now (instant state)) (epoch (vector-ref state 5)))
@@ -163,7 +166,7 @@
            (hash-put! reservations reservation (vector host grant issued #f))
            reservation))))
 
-(def (delivery-receipt outcome-value invoked?)
+(def (delivery-receipt (outcome-value : :symbol) (invoked? : :boolean))
   (.o kind: 'aitia.effect-delivery.v1 outcome: outcome-value handoff-executed?: invoked?
       delivered?: (eq? outcome-value 'delivered) durable?: #f distributed-authority?: #f))
 (def (assurance-effect-host-deliver! host reservation)

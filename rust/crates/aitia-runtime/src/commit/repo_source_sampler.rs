@@ -51,13 +51,7 @@ fn is_excluded_non_production_path(path: &str) -> bool {
     .iter()
     .any(|prefix| lower.starts_with(prefix) || lower.contains(&format!("/{prefix}")))
         || [
-            "_test.rs",
-            "_test.go",
-            "-test.ss",
-            ".test.ts",
-            ".spec.ts",
-            ".test.js",
-            "test_",
+            "_test.rs", "_test.go", "-test.ss", ".test.ts", ".spec.ts", ".test.js", "test_",
         ]
         .iter()
         .any(|pat| {
@@ -83,7 +77,10 @@ fn read_confined_source_file(
     }
     let full = repo_dir.join(rel_path);
     let meta = std::fs::symlink_metadata(&full).ok()?;
-    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() == 0 || meta.len() > max_file_bytes
+    if meta.file_type().is_symlink()
+        || !meta.is_file()
+        || meta.len() == 0
+        || meta.len() > max_file_bytes
     {
         return None;
     }
@@ -112,7 +109,9 @@ fn list_tracked_source_candidates(repo_dir: &Path) -> Vec<String> {
     stdout
         .lines()
         .map(str::trim)
-        .filter(|p| !p.is_empty() && is_supported_source_ext(p) && !is_excluded_non_production_path(p))
+        .filter(|p| {
+            !p.is_empty() && is_supported_source_ext(p) && !is_excluded_non_production_path(p)
+        })
         .map(str::to_owned)
         .collect()
 }

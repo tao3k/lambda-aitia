@@ -12,13 +12,14 @@
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/funs
                  agentic-ai-lab-structural-impact-analyze))
 (export sdlc-change-impact)
-(def (same-snapshot? value project)
-  (every (lambda (slot) (equal? (.ref value slot) (.ref project slot))) '(subject revision scope)))
-(def (unique? values)
-  (let ((ids (map (lambda (v) (.ref v 'identity)) values)))
-    (= (length ids) (length (delete-duplicates/hash ids)))))
-(def (impact-symbol value) (string->symbol value))
-(def (impact-text value) (symbol->string value))
+(def (same-snapshot? value project) => :boolean
+  (if (every (lambda (slot) (equal? (.ref value slot) (.ref project slot))) '(subject revision scope))
+    #t #f))
+(def (unique? (input-values :~ list?)) => :boolean
+  (let ((ids (map (lambda (v) (.ref v 'identity)) input-values)))
+    (if (= (length ids) (length (delete-duplicates/hash ids))) #t #f)))
+(def (impact-symbol (value : :string)) (string->symbol value))
+(def (impact-text (value : :symbol)) (symbol->string value))
 (def (sdlc-change-impact project nodes edges changed relations)
   (unless (and (sdlc-project? project)
                (list? nodes) (every sdlc-trace-node? nodes) (unique? nodes)

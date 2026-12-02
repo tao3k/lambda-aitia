@@ -11,44 +11,47 @@
 
 (export make-sdlc-guarantee-support-review)
 
-(def (ordered-ids values)
-  (list-sort string<? values))
-(def (node-at snapshot-value identity-value)
+(def (ordered-ids (input-values :~ list?))
+  (list-sort string<? input-values))
+(def (node-at snapshot-value (identity-value : :string))
   (find (lambda (node)
           (equal? (.ref node 'identity) identity-value))
         (.ref snapshot-value 'nodes)))
-(def (same-claim? assurance snapshot-value claim-value)
+(def (same-claim? assurance snapshot-value claim-value) => :boolean
   (let (current (node-at snapshot-value (.ref claim-value 'identity)))
-    (and current ((.get assurance claim?) current)
-         (equal? ((.get assurance node-canonical) current)
-                 ((.get assurance node-canonical) claim-value))
-         (member (cons (.ref claim-value 'identity)
-                       (.ref claim-value 'revision))
-                 (.ref snapshot-value 'claim-revisions)))))
-(def (source-dependency? snapshot-value claim-value source-id)
-  (find (lambda (relation)
-          (and (eq? (.ref relation 'plane) 'structural)
-               (eq? (.ref relation 'relation) 'depends-on)
-               (equal? (.ref relation 'source) (.ref claim-value 'identity))
-               (equal? (.ref relation 'target) source-id)
-               (not (memq (.ref relation 'modality)
-                          '(hypothesized counterfactual)))))
-        (.ref snapshot-value 'relations)))
-(def (input-bound? outcome-value link-value)
-  (find (lambda (input)
-          (and (equal? (.ref input 'identity) (.ref link-value 'source))
-               (equal? (.ref input 'revision)
-                       (.ref link-value 'source-revision))
-               (equal? (.ref input 'digest)
-                       (.ref link-value 'source-digest))))
-        (.ref outcome-value 'inputs)))
+    (if (and current ((.get assurance claim?) current)
+             (equal? ((.get assurance node-canonical) current)
+                     ((.get assurance node-canonical) claim-value))
+             (member (cons (.ref claim-value 'identity)
+                           (.ref claim-value 'revision))
+                     (.ref snapshot-value 'claim-revisions)))
+      #t #f)))
+(def (source-dependency? snapshot-value claim-value (source-id : :string)) => :boolean
+  (if (find (lambda (relation)
+              (and (eq? (.ref relation 'plane) 'structural)
+                   (eq? (.ref relation 'relation) 'depends-on)
+                   (equal? (.ref relation 'source) (.ref claim-value 'identity))
+                   (equal? (.ref relation 'target) source-id)
+                   (not (memq (.ref relation 'modality)
+                              '(hypothesized counterfactual)))))
+            (.ref snapshot-value 'relations))
+    #t #f))
+(def (input-bound? outcome-value link-value) => :boolean
+  (if (find (lambda (input)
+              (and (equal? (.ref input 'identity) (.ref link-value 'source))
+                   (equal? (.ref input 'revision)
+                           (.ref link-value 'source-revision))
+                   (equal? (.ref input 'digest)
+                           (.ref link-value 'source-digest))))
+            (.ref outcome-value 'inputs))
+    #t #f))
 
 ;;; One Host admission must bind a verifier outcome to at least one source
 ;;; declared for this guarantee. All claim obligations still need Host support.
 ;;; The returned value is an inert assessment, never an authority token.
-(def ((make-sdlc-guarantee-support-review assurance digest-design implementation)
-      host-value contract-value guarantee-value implementation-links
-      claim-value subject-value relation-value admission-value admissions)
+(def (make-sdlc-guarantee-support-review assurance (digest-design : :procedure) implementation)
+  (lambda (host-value contract-value guarantee-value implementation-links
+           claim-value subject-value relation-value admission-value admissions)
   (unless (and (sdlc-design-contract? contract-value)
                (sdlc-design-clause? guarantee-value)
                (eq? (.ref guarantee-value 'kind) 'guarantee)
@@ -144,4 +147,4 @@
         verifier-independence-established?: #f
         implementation-conforms?: #f
         release-authorized?: #f
-        runtime-executed?: #f)))
+        runtime-executed?: #f))))

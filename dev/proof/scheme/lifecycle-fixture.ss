@@ -51,7 +51,7 @@
 
 (def digest-a (string-append "sha256:" (make-string 64 #\a)))
 (def digest-b (string-append "sha256:" (make-string 64 #\b)))
-(def (lifecycle-cut revision)
+(def (lifecycle-cut (revision : :fixnum))
   (let* ((rev (number->string revision))
          (artifact (assurance-artifact "source" rev 'supported
                      (if (= revision 1) digest-a digest-b) owner: "fixture" media-kind: 'scheme-source))
@@ -90,9 +90,9 @@
 ;; only when the test uses that revision.
 (def initial-cut (delay (lifecycle-cut 1)))
 (def changed-cut (delay (lifecycle-cut 2)))
-(def (lifecycle-get fixture key) (hash-ref fixture key))
-(def (lifecycle-set! fixture key value) (hash-put! fixture key value))
-(def (increment! fixture key) (lifecycle-set! fixture key (+ 1 (lifecycle-get fixture key))))
+(def (lifecycle-get (fixture :~ hash-table?) (key : :symbol)) (hash-ref fixture key))
+(def (lifecycle-set! (fixture :~ hash-table?) (key : :symbol) value) (hash-put! fixture key value))
+(def (increment! (fixture :~ hash-table?) (key : :symbol)) (lifecycle-set! fixture key (+ 1 (lifecycle-get fixture key))))
 (def (make-lifecycle-fixture)
   (let (fixture (make-hash-table-eq))
     (for-each (lambda (key) (lifecycle-set! fixture key #f))
@@ -145,7 +145,7 @@
                (equal? entity-digest (lifecycle-get fixture 'runtime-entity-digest))))))
     fixture))
 
-(def (lifecycle-action! fixture name)
+(def (lifecycle-action! (fixture :~ hash-table?) (name : :symbol))
   (let* ((cut (lifecycle-get fixture 'cut)) (vh (lifecycle-get fixture 'verification-host))
          (rh (lifecycle-get fixture 'effect-host))
          (snapshot (.ref cut 'snapshot)) (obligation (.ref cut 'obligation))
@@ -222,7 +222,7 @@
        (assurance-effect-host-revoke! rh) #t)
       (else (error "unknown lifecycle action" name)))))
 
-(def (lifecycle-state fixture)
+(def (lifecycle-state (fixture :~ hash-table?))
   (let* ((cut (lifecycle-get fixture 'cut)) (rev (.ref cut 'revision))
          (vh (lifecycle-get fixture 'verification-host)) (rh (lifecycle-get fixture 'effect-host))
          (seal (lifecycle-get fixture 'seal)) (grant (lifecycle-get fixture 'grant)))
@@ -243,7 +243,7 @@
 
 ;;; The same per-step assertions execute natively; expected states come only
 ;;; from the independent Quint input supplied by the test entry.
-(def (check-lifecycle-traces! traces)
+(def (check-lifecycle-traces! (traces :~ list?))
   (check (pair? traces) => #t)
   (for-each
    (lambda (trace)

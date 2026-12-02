@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .ref)
+(import (only-in :clan/poo/object .ref object?)
         (only-in "objects.ss" assurance-relation)
         (only-in "func.ss" assurance-snapshot assurance-bind-obligation-to-snapshot)
         (only-in "evidence-admission.ss" assurance-verifier-input assurance-verifier-outcome
@@ -12,7 +12,9 @@
 (export assurance-assess-observed-support assurance-observed-support-reader)
 
 (def (assurance-assess-observed-support
-      fact-cut claim-value obligation-value evidence-value artifacts source-reader attempt verify
+      (fact-cut : :string) (claim-value :~ object?) (obligation-value :~ object?)
+      (evidence-value :~ object?) (artifacts :~ list?) (source-reader : :procedure)
+      attempt (verify : :procedure)
       challenge: (challenge #f))
   ((assurance-observed-support-reader fact-cut claim-value obligation-value evidence-value
                                       artifacts source-reader attempt verify challenge: challenge)))
@@ -20,15 +22,19 @@
 ;; One delivery owns at most one admission. Assessment never refreshes the
 ;; lease or reissues a seal after the source or admission becomes stale.
 (def (assurance-observed-support-reader
-      fact-cut claim-value obligation-value evidence-value artifacts source-reader attempt verify
-      current?: (current? (lambda () #t)) clock: (clock (lambda () 0)) lease: (lease 1)
+      (fact-cut : :string) (claim-value :~ object?) (obligation-value :~ object?)
+      (evidence-value :~ object?) (artifacts :~ list?) (source-reader : :procedure)
+      attempt (verify : :procedure)
+      current?: (current? : :procedure := (lambda () #t))
+      clock: (clock : :procedure := (lambda () 0))
+      lease: (lease : :integer := 1)
       challenge: (challenge #f))
   (let* ((snapshot-id (.ref obligation-value 'snapshot))
          (revision (.ref claim-value 'revision))
          (producer (.ref evidence-value 'producer))
          (tool (.ref evidence-value 'tool))
          (version (.ref evidence-value 'tool-version)))
-    (def (snapshot-with obligation-node)
+    (def (snapshot-with (obligation-node :~ object?))
       (assurance-snapshot snapshot-id revision snapshot-id
                           (map (lambda (artifact)
                                  (cons (.ref artifact 'identity) (.ref artifact 'revision)))

@@ -76,12 +76,13 @@
          (path-expand relative-path root-value)
          read-all-as-string))))
 
-(def (nasa-source-provider? value)
-  (and (object? value)
-       (.slot? value '.read-source)
-       (procedure? (.ref value '.read-source))))
+(def (nasa-source-provider? value) => :boolean
+  (if (and (object? value)
+           (.slot? value '.read-source)
+           (procedure? (.ref value '.read-source)))
+    #t #f))
 
-(def (nasa-source-artifact-ref source-provider-value lock-value spec-value)
+(def (nasa-source-artifact-ref (source-provider-value :~ object?) (lock-value :~ object?) (spec-value :~ object?))
   (let* ((identity-value (.ref spec-value 'identity))
          (digest-value (.ref spec-value 'digest))
          (relative-path-value (.ref spec-value 'path))
@@ -154,7 +155,7 @@
         edition: edition-value
         constraint-profile: profile-value)))
 
-(def (nasa-7150-2d-standard-catalog provider)
+(def (nasa-7150-2d-standard-catalog (provider :~ object?))
   (agentic-ai-lab-standard-catalog
    "lambda-aitia/nasa-npr-7150.2d/catalog"
    (list (.ref provider 'edition))
@@ -169,15 +170,16 @@
      (agentic-ai-lab-standard-budget 1 6 2 250000 32)
      (.o nasa: provider))))
 
-(def (nasa-7150-2d-resolve standards-module terminology-snapshot-digest)
+(def (nasa-7150-2d-resolve (standards-module :~ object?) (terminology-snapshot-digest : :string))
   (agentic-ai-lab-standard-resolve
    (.ref standards-module 'catalog)
    (list +nasa-7150-2d-edition-identity+)
    (.ref standards-module 'budget)
    terminology-snapshot-digest))
 
-(def (nasa-7150-2d-validation-closure standards-module subject-kind
-                                      subject-snapshot-digest)
+(def (nasa-7150-2d-validation-closure (standards-module :~ object?)
+                                      (subject-kind : :symbol)
+                                      (subject-snapshot-digest : :string))
   (let* ((resolution
           (nasa-7150-2d-resolve
            standards-module
@@ -191,7 +193,7 @@
      (.ref provider 'identity) subject-kind subject-snapshot-digest
      (.ref (.ref provider 'constraint-profile) 'constraints))))
 
-(def (nasa-7150-2d-materialize-sources standards-module)
+(def (nasa-7150-2d-materialize-sources (standards-module :~ object?)) => :list
   (let* ((resolution
           (nasa-7150-2d-resolve
            standards-module

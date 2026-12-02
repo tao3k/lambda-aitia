@@ -30,21 +30,21 @@
 
 (export workflow-plan-multi-repo-step)
 
-(def (sort-strings lst)
+(def (sort-strings (lst :~ list?))
   (list-sort string<? lst))
 
-(def (sort-by-repo-id lst)
+(def (sort-by-repo-id (lst :~ list?))
   (list-sort (lambda (a b) (string<? (.ref a 'repo-id) (.ref b 'repo-id))) lst))
 
-(def (opt-ref obj key default)
+(def (opt-ref obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
 
-(def (repo-receipt-key rid cap)
+(def (repo-receipt-key (rid : :string) (cap : :string))
   (string-append "repo:" rid ":" cap))
 
-(def (repo-effective-commit repo-spec raw-receipts)
+(def (repo-effective-commit (repo-spec :~ object?) raw-receipts)
   (let* ((rid (.ref repo-spec 'repo-id))
          (override-commit (opt-ref repo-spec 'counterfactual-commit #f))
          (apply-rcpt (and (hash-table? raw-receipts)
@@ -60,7 +60,7 @@
         (and (object? cut-obj) (.slot? cut-obj 'commit) (.get cut-obj commit))
         (opt-ref repo-spec 'cut-commit #f))))
 
-(def (repo-effective-interface repo-spec raw-receipts)
+(def (repo-effective-interface (repo-spec :~ object?) raw-receipts)
   (let* ((rid (.ref repo-spec 'repo-id))
          (override-iface (opt-ref repo-spec 'counterfactual-interface #f))
          (iface-rcpt (and (hash-table? raw-receipts)
@@ -77,7 +77,9 @@
 ;;; `(upstream-id . upstream-interface-digest)` pairs (falling back to upstream commit
 ;;; when no interface digest is declared). Unchanged semantic/AST upstream interfaces
 ;;; yield the exact same SHA-256 verification key across upstream internal commits.
-(def (repo-verification-key rid commit-val iface-val profile-val deps iface-map commit-map)
+(def (repo-verification-key
+      (rid : :string) commit-val iface-val profile-val
+      (deps :~ list?) (iface-map :~ list?) (commit-map :~ list?))
   (let ((profile-str (cond ((string? profile-val) profile-val)
                            ((symbol? profile-val) (symbol->string profile-val))
                            (else "")))
@@ -97,7 +99,7 @@
                profile-str
                (list->vector up-deps)))))))
 
-(def (find-unknown-dependency repos repo-ids)
+(def (find-unknown-dependency (repos :~ list?) (repo-ids :~ list?))
   (let loop ((rest repos))
     (if (null? rest)
       #f
@@ -112,7 +114,7 @@
 ;;; Pure canonical Kahn topological wave partitioning.
 ;;; Returns `(values waves cycle-repos)` where every wave's repo-ids are sorted
 ;;; lexicographically so concurrent peer permutations yield identical schedules.
-(def (compute-repo-waves repos)
+(def (compute-repo-waves (repos :~ list?))
   (let ((ordered-repos (sort-by-repo-id repos)))
     (let loop ((remaining ordered-repos) (done '()) (waves '()))
       (if (null? remaining)
@@ -130,7 +132,7 @@
               (loop next-rem next-done (cons wave-ids waves)))))))))
 
 ;;; Compute transitive dependency closure of `start-id` (excluding `start-id` itself).
-(def (transitive-deps start-id repo-index)
+(def (transitive-deps (start-id : :string) (repo-index :~ list?))
   (let loop ((queue (let ((r (assoc start-id repo-index)))
                       (if r (opt-ref (cdr r) 'depends-on '()) '())))
              (visited '()))
@@ -146,7 +148,7 @@
 ;;; Collect canonical pin declarations of a repo as `(upstream-id . canonical-ref)`.
 ;;; When a repo pins an `interface-digest`, that digest is the compatibility key;
 ;;; otherwise its `pinned-upstream-commits` entry is used.
-(def (repo-canonical-pins repo-spec)
+(def (repo-canonical-pins (repo-spec :~ object?))
   (let* ((commit-pins (opt-ref repo-spec 'pinned-upstream-commits '()))
          (iface-pins (opt-ref repo-spec 'pinned-upstream-interfaces '()))
          (up-ids (sort-strings
@@ -165,7 +167,7 @@
 ;;; For each consumer repo `c`, checks whether any two repos in `{c} U ancestors(c)`
 ;;; pin a shared upstream ancestor `u` to incompatible references. Never silently picks
 ;;; a winner; returns canonical `diamond-conflict` POO objects with full peer provenance.
-(def (detect-assume-guarantee-gaps repos)
+(def (detect-assume-guarantee-gaps (repos :~ list?))
   (let* ((ordered-repos (sort-by-repo-id repos))
          (guarantees-map
           (map (lambda (r)
@@ -193,7 +195,7 @@
           assumes-list)))
      ordered-repos)))
 
-(def (detect-diamond-conflicts repos)
+(def (detect-diamond-conflicts (repos :~ list?))
   (let* ((ordered-repos (sort-by-repo-id repos))
          (repo-index (map (lambda (r) (cons (.ref r 'repo-id) r)) ordered-repos)))
     (append-map
@@ -233,7 +235,7 @@
 ;;;     and preserve downstream's CAS-cached support.
 ;;;   - When the commit changed without an unchanged interface pin, or when the
 ;;;     interface digest itself changed, emit a breaking `pin-drift`.
-(def (classify-pin-transitions repos raw-receipts)
+(def (classify-pin-transitions (repos :~ list?) raw-receipts)
   (let* ((ordered-repos (sort-by-repo-id repos))
          (commit-map
           (map (lambda (r) (cons (.ref r 'repo-id) (repo-effective-commit r raw-receipts)))
@@ -300,7 +302,7 @@
                  (else
                   (inner (cdr ups) d-acc c-acc)))))))))))
 
-(def (qualify-frame rid frame)
+(def (qualify-frame (rid : :string) (frame :~ object?))
   (let ((cap (.get frame capability))
         (rkey (repo-receipt-key rid (.get frame receipt-key))))
     (.o (capability := cap)
@@ -310,7 +312,8 @@
         (fence-token := (opt-ref frame 'fence-token #f))
         (payload := (.get frame payload)))))
 
-(def (build-pin-drift-repair-tasks drifts preserved-repos repair-round)
+(def (build-pin-drift-repair-tasks
+      (drifts :~ list?) (preserved-repos :~ list?) (repair-round : :fixnum))
   (map (lambda (d)
          (let ((rid (.ref d 'repo-id))
                (up (.ref d 'upstream-repo))
@@ -338,7 +341,7 @@
                (action-authorized? := #f))))
        drifts))
 
-(def (repo-sub-receipts rid raw-receipts)
+(def (repo-sub-receipts (rid : :string) raw-receipts)
   (if (not (hash-table? raw-receipts))
     (.o)
     (.o (jj-observe-cut := (hash-get raw-receipts (repo-receipt-key rid "gitops.jj.observe-cut")))
@@ -358,7 +361,7 @@
 ;;; the multi-repo diamond coherence laws and attested Adapton/Salsa verification keys,
 ;;; preserving competing hypotheses, contradictions, and open questions WITHOUT
 ;;; collapsing to a single favored path or granting execution authority.
-(def (apply-counterfactual-overlay repos overrides)
+(def (apply-counterfactual-overlay (repos :~ list?) (overrides :~ list?))
   (map (lambda (r)
          (let* ((rid (.ref r 'repo-id))
                 (ov (find (lambda (o) (equal? (.ref o 'repo-id) rid)) overrides)))
@@ -395,7 +398,9 @@
                    (guarantees := (if (list? ov-guarantees) ov-guarantees base-guarantees)))))))
        repos))
 
-(def (evaluate-counterfactual-branch branch repos raw-receipts attested-keys default-profile)
+(def (evaluate-counterfactual-branch
+      (branch :~ object?) (repos :~ list?) raw-receipts attested-keys
+      (default-profile : :string))
   (let* ((bid (opt-ref branch 'branch-id "branch-unnamed"))
          (hyp (opt-ref branch 'hypothesis ""))
          (overrides (opt-ref branch 'repo-overrides '()))
@@ -473,16 +478,21 @@
             (contradictions := contradictions)
             (open-questions := open-questions))))))
 
-(def (evaluate-counterfactual-branches branches repos raw-receipts attested-keys default-profile)
+(def (evaluate-counterfactual-branches
+      (branches :~ list?) (repos :~ list?) raw-receipts attested-keys
+      (default-profile : :string))
   (map (lambda (b)
          (evaluate-counterfactual-branch b repos raw-receipts attested-keys default-profile))
        branches))
 
 (def (make-multi-repo-step
-      case-id profile state escalation-reason repair-round max-repair-rounds
-      waves repo-summaries frames repair-tasks drifts early-cutoffs diamond-conflicts
-      (counterfactual-matrix '())
-      (contract-gaps '()))
+      case-id (profile : :string) (state : :symbol) escalation-reason
+      (repair-round : :fixnum) (max-repair-rounds : :fixnum)
+      (waves :~ list?) (repo-summaries :~ list?) (frames :~ list?)
+      (repair-tasks :~ list?) (drifts :~ list?) (early-cutoffs :~ list?)
+      (diamond-conflicts :~ list?)
+      (counterfactual-matrix :~ list? := '())
+      (contract-gaps :~ list? := '()))
   (let* ((handoff (case state
                     ((quiescent) 'none)
                     ((need-host-frames) 'host-probe)
@@ -547,7 +557,7 @@
         (proposal-admission := #f)
         (action-authorized? := #f))))
 
-(def (workflow-plan-multi-repo-step ctx single-repo-planner)
+(def (workflow-plan-multi-repo-step (ctx :~ object?) (single-repo-planner : :procedure))
   (let* ((case-id (opt-ref ctx 'case-id 'aitia/case/multi-repo-gitops))
          (profile (opt-ref ctx 'profile "lambda-aitia/sdlc"))
          (repos (sort-by-repo-id (opt-ref ctx 'repos '())))

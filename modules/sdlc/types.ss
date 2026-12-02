@@ -15,33 +15,37 @@
         sdlc-bound-fact? sdlc-project? sdlc-obligation? sdlc-evidence?
         sdlc-tailoring-request? sdlc-trace-node? sdlc-trace-edge? sdlc-trace-rule?)
 
-(def (sdlc-record-field name type-predicate: predicate)
+(def (sdlc-record-field (name : :symbol) type-predicate: predicate) => :list
   (list (make-keyword name) (list (.cc Type. sexp: name '.element? predicate))))
 
-(def (sdlc-record-type identity-value direct-superclasses: (parents '()) direct-slots: (fields '()))
+(def (sdlc-record-type (identity-value : :symbol)
+                       direct-superclasses: (parents :~ list? := '())
+                       direct-slots: (fields :~ list? := '()))
   (let (schema (apply Record (cons parents (apply append fields))))
     (.o (:: @ schema) identity: identity-value
         proto: (.o (:: @ (cons (.ref schema 'proto)
                                (map (lambda (parent) (.ref parent 'proto)) parents)))))))
 
-(def (sdlc-record? descriptor value)
-  (and (object? value)
-       (memq (.ref descriptor 'proto) (compute-precedence-list! value))
-       (element? descriptor value)
-       #t))
+(def (sdlc-record? descriptor value) => :boolean
+  (if (and (object? value)
+           (memq (.ref descriptor 'proto) (compute-precedence-list! value))
+           (element? descriptor value))
+    #t #f))
 
-(def (sdlc-text? value) (and (string? value) (> (string-length value) 0)))
-(def (text-slots names)
+(def (sdlc-text? value) => :boolean
+  (if (and (string? value) (> (string-length value) 0)) #t #f))
+(def (text-slots (names :~ list?)) => :list
   (map (lambda (name) (sdlc-record-field name type-predicate: sdlc-text?)) names))
-(def (enum-slot name choices)
+(def (enum-slot (name : :symbol) (choices :~ list?))
   (sdlc-record-field name
     type-predicate: (lambda (value) (if (memq value choices) #t #f))))
-(def (requirements? values)
-  (and (list? values)
-       (every (lambda (r) (and (object? r) (.slot? r 'identity)
-                               (sdlc-text? (.ref r 'identity)))) values)
-       (let (ids (map (lambda (r) (.ref r 'identity)) values))
-         (= (length ids) (length (delete-duplicates/hash ids))))))
+(def (requirements? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (r) (and (object? r) (.slot? r 'identity)
+                                   (sdlc-text? (.ref r 'identity)))) input-values)
+           (let (ids (map (lambda (r) (.ref r 'identity)) input-values))
+             (= (length ids) (length (delete-duplicates/hash ids)))))
+    #t #f))
 
 ;;; Record composes the inherited field constraints. The prototype preserves
 ;;; nominal membership across the same parent declarations.
@@ -83,39 +87,40 @@
     direct-slots: (map (lambda (name) (sdlc-record-field name type-predicate: symbol?))
                        '(source-category target-category))))
 
-(def (sdlc-profile? value)
-  (and (agentic-ai-lab-governance-profile? value) (.slot? value 'standards)
-       (list? (.ref value 'standards))
-       (every standard-profile? (.ref value 'standards))
-       (let ((ids (map (lambda (s) (.ref s 'identity)) (.ref value 'standards))))
-         (= (length ids) (length (delete-duplicates/hash ids))))))
-(def (standard-profile? value) (sdlc-record? SdlcStandard value))
-(def (sdlc-bound-fact? value) (sdlc-record? SdlcBoundFact value))
-(def (sdlc-project? value) (sdlc-record? SdlcProject value))
-(def (sdlc-obligation? value) (sdlc-record? SdlcObligation value))
-(def (sdlc-evidence? value) (sdlc-record? SdlcEvidence value))
-(def (sdlc-tailoring-request? value) (sdlc-record? SdlcTailoringRequest value))
-(def (sdlc-trace-node? value) (sdlc-record? SdlcTraceNode value))
-(def (sdlc-trace-edge? value) (sdlc-record? SdlcTraceEdge value))
-(def (sdlc-trace-rule? value) (sdlc-record? SdlcTraceRule value))
+(def (sdlc-profile? value) => :boolean
+  (if (and (agentic-ai-lab-governance-profile? value) (.slot? value 'standards)
+           (list? (.ref value 'standards))
+           (every standard-profile? (.ref value 'standards))
+           (let ((ids (map (lambda (s) (.ref s 'identity)) (.ref value 'standards))))
+             (= (length ids) (length (delete-duplicates/hash ids)))))
+    #t #f))
+(def (standard-profile? value) => :boolean (sdlc-record? SdlcStandard value))
+(def (sdlc-bound-fact? value) => :boolean (sdlc-record? SdlcBoundFact value))
+(def (sdlc-project? value) => :boolean (sdlc-record? SdlcProject value))
+(def (sdlc-obligation? value) => :boolean (sdlc-record? SdlcObligation value))
+(def (sdlc-evidence? value) => :boolean (sdlc-record? SdlcEvidence value))
+(def (sdlc-tailoring-request? value) => :boolean (sdlc-record? SdlcTailoringRequest value))
+(def (sdlc-trace-node? value) => :boolean (sdlc-record? SdlcTraceNode value))
+(def (sdlc-trace-edge? value) => :boolean (sdlc-record? SdlcTraceEdge value))
+(def (sdlc-trace-rule? value) => :boolean (sdlc-record? SdlcTraceRule value))
 
 (export SdlcCriterionEvidence sdlc-criterion-evidence?
         SdlcSafetyComponent sdlc-safety-component?)
 (def SdlcCriterionEvidence
   (sdlc-record-type 'sdlc/criterion-evidence direct-superclasses: (list SdlcEvidence)
     direct-slots: (text-slots '(criterion source-digest))))
-(def (sdlc-criterion-evidence? value) (sdlc-record? SdlcCriterionEvidence value))
-(def (coverage-or-unknown? value)
-  (or (eq? value 'unknown) (and (real? value) (<= 0 value 100))))
-(def (complexity-or-unknown? value)
-  (or (eq? value 'unknown) (and (exact-integer? value) (>= value 0))))
+(def (sdlc-criterion-evidence? value) => :boolean (sdlc-record? SdlcCriterionEvidence value))
+(def (coverage-or-unknown? value) => :boolean
+  (if (or (eq? value 'unknown) (and (real? value) (<= 0 value 100))) #t #f))
+(def (complexity-or-unknown? value) => :boolean
+  (if (or (eq? value 'unknown) (and (exact-integer? value) (>= value 0))) #t #f))
 (def SdlcSafetyComponent
   (sdlc-record-type 'sdlc/safety-component direct-superclasses: (list SdlcBoundFact SdlcIdentified)
     direct-slots: (list
       (sdlc-record-field 'safety-critical? type-predicate: boolean?)
       (sdlc-record-field 'mcdc-percent type-predicate: coverage-or-unknown?)
       (sdlc-record-field 'cyclomatic-complexity type-predicate: complexity-or-unknown?))))
-(def (sdlc-safety-component? value) (sdlc-record? SdlcSafetyComponent value))
+(def (sdlc-safety-component? value) => :boolean (sdlc-record? SdlcSafetyComponent value))
 
 (export SdlcTailoringPacket sdlc-tailoring-packet?
         SdlcAuthorityAttestation sdlc-authority-attestation?)
@@ -129,14 +134,15 @@
     direct-slots: (append (text-slots '(request signer record))
       (list (sdlc-record-field 'authority type-predicate: symbol?)
             (enum-slot 'decision '(approved rejected))))))
-(def (sdlc-tailoring-packet? value) (sdlc-record? SdlcTailoringPacket value))
-(def (sdlc-authority-attestation? value) (sdlc-record? SdlcAuthorityAttestation value))
+(def (sdlc-tailoring-packet? value) => :boolean (sdlc-record? SdlcTailoringPacket value))
+(def (sdlc-authority-attestation? value) => :boolean (sdlc-record? SdlcAuthorityAttestation value))
 
 (export SdlcStagePolicy sdlc-stage-policy? SdlcLifecycleState sdlc-lifecycle-state?
         SdlcVerificationRequest sdlc-verification-request?)
-(def (nonempty-text-list? values)
-  (and (list? values) (pair? values) (every sdlc-text? values)
-       (= (length values) (length (delete-duplicates/hash values)))))
+(def (nonempty-text-list? input-values) => :boolean
+  (if (and (list? input-values) (pair? input-values) (every sdlc-text? input-values)
+           (= (length input-values) (length (delete-duplicates/hash input-values))))
+    #t #f))
 (def SdlcStagePolicy
   (sdlc-record-type 'sdlc/stage-policy direct-superclasses: (list SdlcIdentified)
     direct-slots: (list (enum-slot 'assessment-scope '(project institution))
@@ -148,30 +154,31 @@
   (sdlc-record-type 'sdlc/verification-request direct-superclasses: (list SdlcBoundFact)
     direct-slots: (list (enum-slot 'purpose '(criterion-content classification-and-context tailoring-decision structured-inventory certification-decision history-discovery disposition-approval))
                        (sdlc-record-field 'facts type-predicate: object?))))
-(def (sdlc-stage-policy? value) (sdlc-record? SdlcStagePolicy value))
-(def (sdlc-lifecycle-state? value) (sdlc-record? SdlcLifecycleState value))
-(def (sdlc-verification-request? value) (sdlc-record? SdlcVerificationRequest value))
+(def (sdlc-stage-policy? value) => :boolean (sdlc-record? SdlcStagePolicy value))
+(def (sdlc-lifecycle-state? value) => :boolean (sdlc-record? SdlcLifecycleState value))
+(def (sdlc-verification-request? value) => :boolean (sdlc-record? SdlcVerificationRequest value))
 
 (export SdlcSafetyInventory SdlcTraceInventory sdlc-safety-inventory? sdlc-trace-inventory?
         sdlc-artifact-digest?)
-(def (sdlc-artifact-digest? value)
-  (and (string? value) (= (string-length value) 64)
-       (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value))))
+(def (sdlc-artifact-digest? value) => :boolean
+  (if (and (string? value) (= (string-length value) 64)
+           (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value)))
+    #t #f))
 (def SdlcInventory
   (sdlc-record-type 'sdlc/inventory direct-superclasses: (list SdlcBoundFact SdlcIdentified)
     direct-slots: (list (sdlc-record-field 'artifact-digest type-predicate: sdlc-artifact-digest?)
                        (sdlc-record-field 'complete? type-predicate: boolean?))))
-(def (instances-slot name predicate)
+(def (instances-slot (name : :symbol) (predicate : :procedure))
   (sdlc-record-field name
-    type-predicate: (lambda (values) (and (list? values) (every predicate values)))))
+    type-predicate: (lambda (input-values) (and (list? input-values) (every predicate input-values)))))
 (def SdlcSafetyInventory
   (sdlc-record-type 'sdlc/safety-inventory direct-superclasses: (list SdlcInventory)
     direct-slots: (list (instances-slot 'components sdlc-safety-component?))))
 (def SdlcTraceInventory
   (sdlc-record-type 'sdlc/trace-inventory direct-superclasses: (list SdlcInventory)
     direct-slots: (list (instances-slot 'nodes sdlc-trace-node?) (instances-slot 'edges sdlc-trace-edge?))))
-(def (sdlc-safety-inventory? value) (sdlc-record? SdlcSafetyInventory value))
-(def (sdlc-trace-inventory? value) (sdlc-record? SdlcTraceInventory value))
+(def (sdlc-safety-inventory? value) => :boolean (sdlc-record? SdlcSafetyInventory value))
+(def (sdlc-trace-inventory? value) => :boolean (sdlc-record? SdlcTraceInventory value))
 
 (def SdlcScopeContract
   (.cc (Record flow-graph: [(Function (list Any) (list Any))]

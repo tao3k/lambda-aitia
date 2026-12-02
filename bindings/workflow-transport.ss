@@ -15,15 +15,15 @@
 (export aitia-workflow-reconcile-payload
         aitia-workflow-protocol-step-payload)
 
-(def (optional-workflow-list input field)
+(def (optional-workflow-list (input :~ hash-table?) (field : :string))
   (let ((rows (or (hash-get input field) '())))
     (if (vector? rows) (vector->list rows) rows)))
 
-(def (json-workflow-scope row)
+(def (json-workflow-scope (row :~ hash-table?))
   (.o name: (json-required row "name")
       paths: (json-list row "paths")))
 
-(def (json-workflow-naming input (extra-scopes '()))
+(def (json-workflow-naming (input :~ hash-table?) (extra-scopes :~ list? := '()))
   (.o convention: (hash-get input "convention")
       project-key: (hash-get input "projectKey")
       primary-language: (hash-get input "primaryLanguage")
@@ -37,14 +37,14 @@
                              element: (json-required row "element")))
                        (json-list input "references"))))
 
-(def (json-workflow-sources input cut)
+(def (json-workflow-sources (input :~ hash-table?) (cut :~ object?))
   (map (lambda (row)
          (.o path: (json-required row "path")
              text: (json-required row "text")
              (cut := cut)))
        (json-list input "sources")))
 
-(def (json-workflow-proposals input)
+(def (json-workflow-proposals (input :~ hash-table?))
   (let ((rows (or (hash-get input "proposals") '())))
     (map (lambda (row)
            (.o identity: (json-required row "identity")
@@ -57,7 +57,7 @@
                rationale: (json-required row "rationale")))
          (if (vector? rows) (vector->list rows) rows))))
 
-(def (json-workflow-observations input cut)
+(def (json-workflow-observations (input :~ hash-table?) (cut :~ object?))
   (let ((rows (or (hash-get input "observations") '())))
     (map (lambda (row)
            (.o (cut := cut)
@@ -66,7 +66,7 @@
                outcome: (json-symbol row "outcome")))
          (if (vector? rows) (vector->list rows) rows))))
 
-(def (json-workflow-proposal wf raw)
+(def (json-workflow-proposal (wf :~ object?) (raw :~ hash-table?))
   (let ((kind (json-required raw "kind")))
     (cond
      ((equal? kind "raw-single-step-tool-call")
@@ -88,20 +88,20 @@
      (else
       (error "unsupported workflow oracle proposal kind" kind)))))
 
-(def (obligation->json ob)
+(def (obligation->json (ob :~ object?))
   (hash (id (.ref ob 'obligation-id))
         (title (.ref ob 'title))
         (requiredEvidence (list->vector (.ref ob 'required-evidence-ids)))
         (dependsOn (list->vector (.ref ob 'depends-on)))
         (activeDefeaters (symbols->json (.ref ob 'active-defeaters)))))
 
-(def (hole->json hole)
+(def (hole->json (hole :~ object?))
   (hash (id (.ref hole 'hole-id))
         (obligation (.ref hole 'obligation-id))
         (description (.ref hole 'description))
         (maxBranches (.ref hole 'max-branches))))
 
-(def (hypothesis->json hyp)
+(def (hypothesis->json (hyp :~ object?))
   (hash (id (.ref hyp 'hypothesis-id))
         (claim (.ref hyp 'claim))
         (openQuestions (list->vector
@@ -115,7 +115,7 @@
    ((or (string? value) (number? value) (boolean? value)) value)
    (else (call-with-output-string (lambda (p) (write value p))))))
 
-(def (provenance-step->json step)
+(def (provenance-step->json (step :~ list?))
   (let ((kind (car step))
         (assignment (cadr step))
         (supports (caddr step)))
@@ -138,7 +138,7 @@
                            (offered (list->vector (map scalar->json offered))))))
                  supports))))))
 
-(def (choice-world->json world)
+(def (choice-world->json (world :~ object?))
   (let ((sdec (.get world scope-decision))
         (ddec (.get world dispatch-decision))
         (skind (.get world scope-derivation-kind))
@@ -175,7 +175,7 @@
                                    (.ref row 'hypothesis-assessments))))))
                     (.ref matrix 'rows)))))))
 
-(def (json-workflow-checks input)
+(def (json-workflow-checks (input :~ hash-table?))
   (let ((rows (optional-workflow-list input "checks")))
     (and (pair? rows)
          (map (lambda (row)
@@ -183,7 +183,7 @@
                       (json-required row "method")))
               rows))))
 
-(def (repair-task->json task)
+(def (repair-task->json (task :~ object?))
   (let ((out (hash (kind (symbol->string (.get task kind)))
                    (holeId (.get task hole-id))
                    (obligationId (.get task obligation-id))
@@ -227,7 +227,7 @@
              (staleEvidenceIds (list->vector (.get summary stale-evidence-ids)))
              (evidenceDecayDetected (.get summary evidence-decay-detected?)))))
 
-(def (reconcile-result->hash project cut graph initial report final-frontier proposal-res)
+(def (reconcile-result->hash (project : :string) cut (graph :~ object?) (initial :~ object?) report (final-frontier :~ object?) proposal-res)
   (let* ((initial-plan (.get initial funflow-plan))
          (initial-batch (if (and initial-plan (.ref initial-plan 'valid?))
                           (map (lambda (t) (.ref t 'task-id)) (.ref initial-plan 'parallel-batch))
@@ -279,7 +279,7 @@
           (actionAuthorized #f)
           (releaseAuthorized #f))))
 
-(def (frame-payload->json payload)
+(def (frame-payload->json (payload :~ object?))
   (let ((out (hash)))
     (when (.slot? payload 'directory)
       (hash-put! out 'directory (.ref payload 'directory)))
@@ -321,7 +321,7 @@
       (hash-put! out 'interfacePaths (list->vector (.ref payload 'interface-paths))))
     out))
 
-(def (host-frame->json frame)
+(def (host-frame->json (frame :~ object?))
   (let ((out (hash (capability (.get frame capability))
                    (effectClass (symbol->string (.get frame effect-class)))
                    (receiptKey (.get frame receipt-key))
@@ -339,7 +339,7 @@
          (hash-keys raw)))
    (else '())))
 
-(def (json-multi-repo-spec wf row default-profile raw-receipts)
+(def (json-multi-repo-spec (wf :~ object?) (row :~ hash-table?) (default-profile : :string) raw-receipts)
   (let* ((rid (json-required row "repoId"))
          (r-project (or (hash-get row "project") rid))
          (r-profile (or (hash-get row "profile") default-profile))
@@ -412,7 +412,7 @@
         (forbidden-scopes := (optional-workflow-list row "forbiddenScopes"))
         (reconcile? := reconcile?))))
 
-(def (repo-summary->json rs)
+(def (repo-summary->json (rs :~ object?))
   (hash (repoId (.ref rs 'repo-id))
         (directory (.ref rs 'directory))
         (profile (.ref rs 'profile))
@@ -428,13 +428,13 @@
         (appliedReceipt (or (.ref rs 'applied-receipt) (void)))
         (pushedReceipt (or (.ref rs 'pushed-receipt) (void)))))
 
-(def (pin-drift->json d)
+(def (pin-drift->json (d :~ object?))
   (hash (repoId (.ref d 'repo-id))
         (upstreamRepo (.ref d 'upstream-repo))
         (expectedCommit (.ref d 'expected-commit))
         (actualCommit (.ref d 'actual-commit))))
 
-(def (early-cutoff->json c)
+(def (early-cutoff->json (c :~ object?))
   (hash (repoId (.ref c 'repo-id))
         (upstreamRepo (.ref c 'upstream-repo))
         (expectedCommit (.ref c 'expected-commit))
@@ -442,7 +442,7 @@
         (interfaceDigest (.ref c 'interface-digest))
         (reason (symbol->string (.ref c 'reason)))))
 
-(def (diamond-conflict->json c)
+(def (diamond-conflict->json (c :~ object?))
   (hash (consumerRepo (.ref c 'consumer-repo))
         (upstreamRepo (.ref c 'upstream-repo))
         (conflictingPins
@@ -472,7 +472,7 @@
            (selectors := (optional-workflow-list raw "selectors"))
            (paths := (optional-workflow-list raw "paths")))))
 
-(def (aitia-workflow-reconcile-payload payload)
+(def (aitia-workflow-reconcile-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (wf (.get lambda-aitia.init.exports modules workflow))
@@ -510,13 +510,13 @@
     (json->string
      (reconcile-result->hash project cut graph initial report final-frontier proposal-res))))
 
-(def (contract-gap->json g)
+(def (contract-gap->json (g :~ object?))
   (hash (consumerRepo (.ref g 'consumer-repo))
         (missingAssumption (.ref g 'missing-assumption))
         (upstreamRepos (list->vector (.ref g 'upstream-repos)))
         (availableUpstreamGuarantees (list->vector (.ref g 'available-upstream-guarantees)))))
 
-(def (json-counterfactual-override row)
+(def (json-counterfactual-override (row :~ hash-table?))
   (let ((pins (let ((raw (hash-get row "pinnedUpstreamCommits")))
                 (and (hash-table? raw)
                      (map (lambda (k) (cons k (hash-get raw k))) (hash-keys raw)))))
@@ -533,13 +533,13 @@
         (assumes := ov-assumes)
         (guarantees := ov-guarantees))))
 
-(def (json-counterfactual-branch row)
+(def (json-counterfactual-branch (row :~ hash-table?))
   (.o (branch-id := (or (hash-get row "branchId") "branch-unnamed"))
       (hypothesis := (or (hash-get row "hypothesis") ""))
       (repo-overrides := (map json-counterfactual-override
                               (optional-workflow-list row "repoOverrides")))))
 
-(def (counterfactual-entry->json entry)
+(def (counterfactual-entry->json (entry :~ object?))
   (let ((esc (.ref entry 'escalation-reason)))
     (hash (schema "lambda-aitia.counterfactual-branch-eval.v1")
           (branchId (.ref entry 'branch-id))
@@ -562,7 +562,7 @@
           (contradictions (list->vector (.ref entry 'contradictions)))
           (openQuestions (list->vector (.ref entry 'open-questions))))))
 
-(def (aitia-workflow-protocol-step-payload payload)
+(def (aitia-workflow-protocol-step-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (wf (.get lambda-aitia.init.exports modules workflow))

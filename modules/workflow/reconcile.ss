@@ -105,43 +105,44 @@
 (def +apply-commit-sig+ (Fun GitOpsApplyEvidence <- GitOpsApplyRequest))
 (def +sdlc-lifecycle-sig+ (Fun SdlcLifecycleEvidence <- SdlcLifecycleRequest))
 
-(def (opt-ref obj key default)
+(def (opt-ref obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
 
 (def (workflow-make-pure-runner
-      env-digest: (env-digest "sha256:lambda-aitia-workflow-v1")
-      source-cut: (source-cut "cut-1"))
+      env-digest: (env-digest : :string := "sha256:lambda-aitia-workflow-v1")
+      source-cut: (source-cut : :string := "cut-1"))
   (make-governed-funflow-runner
    (make-runner (make-local-eager-strategy) (make-request-only-adapter))
    cas-store: (make-funflow-cas-store)
    env-digest: env-digest
    source-cut: source-cut))
 
-(def (make-typed-capability-flow name signature proc)
+(def (make-typed-capability-flow (name : :symbol) (signature :~ object?) (proc : :procedure))
   (task-flow name (make-pure-task name signature proc)))
 
 ;;; Native FunFlow Arrow combinators with strict POO Type descriptors (zero `Any`).
-(def (workflow-flow-arr name input-type output-type proc)
+(def (workflow-flow-arr (name : :symbol) input-type output-type (proc : :procedure))
   (validate WorkflowTypeDescriptor input-type)
   (validate WorkflowTypeDescriptor output-type)
   (flow-arr name (Fun output-type <- input-type) proc))
 
-(def (workflow-flow-then name left right)
+(def (workflow-flow-then (name : :symbol) (left :~ flow?) (right :~ flow?))
   (flow-then name left right))
 
-(def (workflow-flow-fanout name left right)
+(def (workflow-flow-fanout (name : :symbol) (left :~ flow?) (right :~ flow?))
   (flow-fanout name left right))
 
 ;;; Wrap ANY native FunFlow `flow?` Arrow (sequential `flow-then`, parallel
 ;;; `flow-fanout`, `flow-arr`, `flow-map`) directly as a DeterministicTaskNode.
 (def (workflow-arrow-task-node
-      task-id obligation-id produces-evidence-id arrow input
-      required-evidence-ids: (required-evidence-ids '())
-      premise-ids: (premise-ids '())
-      read-footprint: (read-footprint '())
-      write-footprint: (write-footprint '())
+      (task-id : :string) (obligation-id : :string) (produces-evidence-id : :string)
+      arrow input
+      required-evidence-ids: (required-evidence-ids :~ list? := '())
+      premise-ids: (premise-ids :~ list? := '())
+      read-footprint: (read-footprint :~ list? := '())
+      write-footprint: (write-footprint :~ list? := '())
       effect-class: (effect-class 'pure-cas))
   (unless (flow? arrow)
     (error "workflow-arrow-task-node expects a native FunFlow flow? Arrow" arrow))
@@ -161,12 +162,12 @@
 ;;; Both `input-type` and `output-type` must be explicit POO Type descriptors,
 ;;; and `input` is validated against `input-type` before entering the DAG.
 (def (workflow-pure-task-node
-      task-id obligation-id produces-evidence-id flow-name
-      input-type output-type proc input
-      required-evidence-ids: (required-evidence-ids '())
-      premise-ids: (premise-ids '())
-      read-footprint: (read-footprint '())
-      write-footprint: (write-footprint '())
+      (task-id : :string) (obligation-id : :string) (produces-evidence-id : :string)
+      (flow-name : :symbol) input-type output-type (proc : :procedure) input
+      required-evidence-ids: (required-evidence-ids :~ list? := '())
+      premise-ids: (premise-ids :~ list? := '())
+      read-footprint: (read-footprint :~ list? := '())
+      write-footprint: (write-footprint :~ list? := '())
       effect-class: (effect-class 'pure-cas))
   (validate WorkflowTypeDescriptor input-type)
   (validate WorkflowTypeDescriptor output-type)
@@ -183,35 +184,42 @@
      write-footprint: write-footprint
      effect-class: effect-class)))
 
+(def (workflow-origin-tier->trust-role (tier : :symbol)) => :symbol
+  (case tier
+    ((human-decision) 'user-intent)
+    ((derived-claim) 'model-proposal)
+    (else tier)))
+
 (def (workflow-evidence-fact
-      evidence-id payload
-      cut: (cut 1)
-      premise-ids: (premise-ids '())
+      (evidence-id : :string) (payload :~ object?)
+      cut: (cut : :fixnum := 1)
+      premise-ids: (premise-ids :~ list? := '())
       origin-tier: (origin-tier 'observed-fact))
   (validate WorkflowOriginTier origin-tier)
   (make-evidence-fact
-   evidence-id payload cut: cut premise-ids: premise-ids origin-tier: origin-tier))
+   evidence-id payload cut: cut premise-ids: premise-ids
+   origin-tier: (workflow-origin-tier->trust-role origin-tier)))
 
-(def (workflow-with-evidence graph fact)
+(def (workflow-with-evidence (graph :~ obligation-graph?) (fact :~ object?))
   (obligation-graph-with-evidence graph fact))
 
-(def (workflow-live-evidence graph)
+(def (workflow-live-evidence (graph :~ obligation-graph?))
   (obligation-graph-live-evidence graph))
 
-(def (workflow-dag-patch tasks)
+(def (workflow-dag-patch (tasks :~ list?))
   (.o (kind := 'typed-funflow-dag-patch)
       (tasks := tasks)))
 
-(def (workflow-competing-branches branches)
+(def (workflow-competing-branches (branches :~ list?))
   (.o (kind := 'bounded-competing-branches)
       (branches := branches)))
 
-(def (workflow-raw-tool-call tool-name args)
+(def (workflow-raw-tool-call (tool-name : :symbol) (args :~ list?))
   (.o (kind := 'raw-single-step-tool-call)
       (tool-name := tool-name)
       (args := args)))
 
-(def (observation-for-obligation observations obligation-id)
+(def (observation-for-obligation (observations :~ list?) (obligation-id : :string))
   (find (lambda (obs)
           (and (object? obs)
                (.slot? obs 'obligation)
@@ -219,7 +227,7 @@
                (eq? (.get obs outcome) 'passed)))
         observations))
 
-(def (resolve-gitops-check-specs profile required-checks)
+(def (resolve-gitops-check-specs (profile : :string) required-checks)
   (cond
    ((and (list? required-checks) (pair? required-checks))
     required-checks)
@@ -230,10 +238,10 @@
     '(("sdlc.change-record" "jj.recorded-change")
       ("sdlc.config-audit" "jj.configuration-audit")))))
 
-(def (check-evidence-id req-id)
+(def (check-evidence-id (req-id : :string))
   (string-append "ev:" req-id))
 
-(def (check-spec-title req-id method)
+(def (check-spec-title (req-id : :string) (method : :string))
   (cond
    ((equal? method "jj.recorded-change")
     (string-append "Record complete working-copy change inventory at current cut (" req-id ")"))
@@ -242,7 +250,9 @@
    (else
     (string-append "Observe deterministic verification check " method " for " req-id))))
 
-(def (make-check-evidence-fact req-id method commit-id paths cut-index cut-premise)
+(def (make-check-evidence-fact
+      (req-id : :string) (method : :string) (commit-id : :string)
+      (paths :~ list?) (cut-index : :fixnum) (cut-premise : :string))
   (let ((payload
          (if (equal? method "jj.recorded-change")
            (.o (kind := 'observed-cut) (commit := commit-id) (paths := paths))
@@ -254,7 +264,9 @@
      premise-ids: (list cut-premise)
      origin-tier: 'observed-fact)))
 
-(def (make-check-task-node req-id method commit-id paths cut-premise)
+(def (make-check-task-node
+      (req-id : :string) (method : :string) (commit-id : :string)
+      (paths :~ list?) (cut-premise : :string))
   (if (equal? method "jj.recorded-change")
     (make-deterministic-task-node
      (string-append "task:" method ":" req-id)
@@ -290,20 +302,21 @@
 ;;;   Stage 1: stratified `gitops-commit-semantics` + `gitops-commit-evidence`
 ;;;   Stage 2: Lean-verified `relational-choice-program` (`workflow-solve-gitops-choices`)
 (def (workflow-gitops-commit-graph
-      naming cut sources paths proposals
-      graph-id: (graph-id "aitia.gitops-commit")
-      profile: (profile "lambda-aitia/sdlc")
+      (naming :~ object?) (cut :~ object?) (sources :~ list?)
+      (paths :~ list?) (proposals :~ list?)
+      graph-id: (graph-id : :string := "aitia.gitops-commit")
+      profile: (profile : :string := "lambda-aitia/sdlc")
       required-checks: (required-checks #f)
-      cut-index: (cut-index 1)
-      observations: (observations '())
-      approval-live?: (approval-live? #f)
-      cedar-grant-live?: (cedar-grant-live? #t)
-      candidate-offers: (candidate-offers '())
-      forbidden-scopes: (forbidden-scopes '())
-      state-budget: (state-budget 32)
-      extra-hypotheses: (extra-hypotheses '())
-      extra-evidence: (extra-evidence '())
-      extra-tasks: (extra-tasks '()))
+      cut-index: (cut-index : :fixnum := 1)
+      observations: (observations :~ list? := '())
+      approval-live?: (approval-live? : :boolean := #f)
+      cedar-grant-live?: (cedar-grant-live? : :boolean := #t)
+      candidate-offers: (candidate-offers :~ list? := '())
+      forbidden-scopes: (forbidden-scopes :~ list? := '())
+      state-budget: (state-budget : :fixnum := 32)
+      extra-hypotheses: (extra-hypotheses :~ list? := '())
+      extra-evidence: (extra-evidence :~ list? := '())
+      extra-tasks: (extra-tasks :~ list? := '()))
   (let* ((commit-id (.get cut commit))
          (cut-premise (string-append "premise:cut:" commit-id))
          (check-specs (resolve-gitops-check-specs profile required-checks))
@@ -338,7 +351,7 @@
                     (.o (kind := 'signed-commit-approval) (commit := commit-id))
                     cut: cut-index
                     premise-ids: (list cut-premise)
-                    origin-tier: 'human-decision))
+                    origin-tier: 'user-intent))
              '())
            extra-evidence))
          (check-obligations
@@ -444,7 +457,7 @@
         (evidence-assessment := evidence-view)
         (cut-premise := cut-premise))))
 
-(def (default-sdlc-profile-extra-obligations profile)
+(def (default-sdlc-profile-extra-obligations (profile : :string))
   (cond
    ((equal? profile "lambda-aitia/sdlc/open-security")
     '("sec.sbom-provenance" "sec.dependency-audit" "sec.threat-model-review"))
@@ -457,21 +470,21 @@
 ;;; Combines Stage-2 `workflow-solve-sdlc-choices` competing design worlds with
 ;;; profile-parameterized FunFlow CAS tasks and an explicit human release gate.
 (def (workflow-sdlc-lifecycle-graph
-      change-id design-alternatives
-      graph-id: (graph-id "graph:sdlc-lifecycle")
-      profile: (profile "lambda-aitia/sdlc")
-      extra-obligations: (extra-obligations '())
-      observed-obligations: (observed-obligations '())
-      requirements-traced?: (requirements-traced? #t)
-      verified?: (verified? #f)
-      retirement-clear?: (retirement-clear? #t)
-      approval-live?: (approval-live? #f)
-      release-published?: (release-published? #f)
-      refuted-designs: (refuted-designs '())
+      (change-id : :string) (design-alternatives :~ list?)
+      graph-id: (graph-id : :string := "graph:sdlc-lifecycle")
+      profile: (profile : :string := "lambda-aitia/sdlc")
+      extra-obligations: (extra-obligations :~ list? := '())
+      observed-obligations: (observed-obligations :~ list? := '())
+      requirements-traced?: (requirements-traced? : :boolean := #t)
+      verified?: (verified? : :boolean := #f)
+      retirement-clear?: (retirement-clear? : :boolean := #t)
+      approval-live?: (approval-live? : :boolean := #f)
+      release-published?: (release-published? : :boolean := #f)
+      refuted-designs: (refuted-designs :~ list? := '())
       required-design: (required-design #f)
-      cut-index: (cut-index 1)
-      state-budget: (state-budget 32)
-      extra-evidence: (extra-evidence '()))
+      cut-index: (cut-index : :fixnum := 1)
+      state-budget: (state-budget : :fixnum := 32)
+      extra-evidence: (extra-evidence :~ list? := '()))
   (let* ((cut-premise (string-append "premise:sdlc:" change-id))
          (choice-solution
           (workflow-solve-sdlc-choices
@@ -541,7 +554,7 @@
                                        (.o (kind := 'human-approval) (change-id := change-id))
                                        cut: cut-index
                                        premise-ids: (list cut-premise)
-                                       origin-tier: 'human-decision))
+                                       origin-tier: 'user-intent))
              '())
            (if release-published?
              (list (make-evidence-fact "ev:sdlc-release-receipt"
@@ -665,7 +678,7 @@
 ;;; Evaluate EVERY bounded POO branch against EVERY active hypothesis in the
 ;;; graph, preserving contradictions, defeaters, and open questions without
 ;;; collapsing or granting authority (`action-authorized?: #f`).
-(def (evaluate-branch-matrix branches hypotheses)
+(def (evaluate-branch-matrix (branches :~ list?) (hypotheses :~ list?))
   (let ((rows
          (map (lambda (br)
                 (let* ((bid (.ref br 'branch-id))
@@ -696,7 +709,8 @@
 
 ;;; Fail-closed oracle proposal admission + full competing-branch matrix against
 ;;; EVERY active hypothesis in the ObligationGraph (`action-authorized?: #f`).
-(def (workflow-admit-proposal graph proposal max-branches: (max-branches 4))
+(def (workflow-admit-proposal graph proposal
+                              max-branches: (max-branches : :fixnum := 4))
   (unless (obligation-graph? graph)
     (error "workflow-admit-proposal expects an ObligationGraph" graph))
   (let ((pkind (opt-ref proposal 'kind #f)))
@@ -741,7 +755,7 @@
           (branch-matrix := #f)
           (action-authorized? := #f))))))
 
-(def (execute-deterministic-task runner graph task)
+(def (execute-deterministic-task (runner :~ object?) (graph :~ obligation-graph?) (task :~ object?))
   (let* ((tid (.ref task 'task-id))
          (ob-id (.ref task 'obligation-id))
          (ev-id (.ref task 'produces-evidence-id))
@@ -765,7 +779,7 @@
 
 ;;; Single incremental ASCENT + FunFlow reconciliation step (`reconcile-once` semantics).
 (def (workflow-reconcile-step
-      graph
+      (graph :~ obligation-graph?)
       oracle-fn: (oracle-fn #f)
       funflow-runner: (funflow-runner #f)
       dag-strategy: (dag-strategy #f)
@@ -880,7 +894,7 @@
 
 ;;; Converge an ObligationGraph to fixed-point quiescence with bounded steps.
 (def (workflow-reconcile
-      graph
+      (graph :~ obligation-graph?)
       oracle-fn: (oracle-fn #f)
       funflow-runner: (funflow-runner #f)
       dag-strategy: (dag-strategy #f)
@@ -917,7 +931,7 @@
 
 ;;; Event-driven incremental reconciliation over bitemporal events.
 (def (workflow-reconcile-events
-      graph events
+      (graph :~ obligation-graph?) (events :~ list?)
       oracle-fn: (oracle-fn #f)
       funflow-runner: (funflow-runner #f)
       dag-strategy: (dag-strategy #f)
@@ -938,7 +952,7 @@
           (loop (cdr evts) (.get rep graph) (cons rep reports)))))))
 
 ;;; Selective bitemporal premise retraction when the workspace cut changes.
-(def (workflow-retract-premise graph premise-id new-cut: (new-cut #f))
+(def (workflow-retract-premise graph (premise-id : :string) new-cut: (new-cut #f))
   (unless (obligation-graph? graph)
     (error "workflow-retract-premise expects an ObligationGraph" graph))
   (let ((next-cut (or new-cut (+ 1 (.ref graph 'cut)))))

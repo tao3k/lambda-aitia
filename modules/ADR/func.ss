@@ -84,7 +84,7 @@
     (error "ADR transition requires a new revision" next-revision))
   (copy-record record next-status next-date next-revision next-links))
 
-(def (add-link record relation target)
+(def (add-link record (relation : :symbol) (target : :string))
   (let ((candidate (ADR-link relation target))
         (existing (.get record links)))
     (if (member (cons relation target)

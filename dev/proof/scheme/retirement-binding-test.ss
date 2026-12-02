@@ -32,12 +32,12 @@
 ;;; IO belongs to the qualification fixture, not the public design value.
 ;;; Hash every member before making one group artifact: changing any model,
 ;;; config, imported helper or proof source invalidates the declared source cut.
-(def (source-group-digest paths)
+(def (source-group-digest (paths :~ list?))
   (assurance-canonical-digest
    (map (lambda (path)
           (list path (source-lock-payload-digest
                       (call-with-input-file (path-expand path root) read-all-as-string)))) paths)))
-(def (source id digest)
+(def (source (id : :string) (digest : :string))
   (assurance-artifact id "r1" 'supported digest
                       owner: "lambda-aitia" media-kind: 'formal-source
                       provenance: '("repository-source-bytes")))

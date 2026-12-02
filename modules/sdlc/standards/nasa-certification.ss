@@ -25,7 +25,7 @@
 
 ;;; NASA owns its submission and authority-decision object family. Keeping the
 ;;; family beside its operations bounds incremental invalidation to this module.
-(def (text-slot name)
+(def (text-slot (name : :symbol))
   (sdlc-record-field name type-predicate: sdlc-text?))
 (def SdlcComplianceDossier
   (sdlc-record-type 'sdlc/compliance-dossier
@@ -50,38 +50,41 @@
       (sdlc-record-field
        'decision type-predicate:
        (lambda (value) (if (memq value '(compliant noncompliant)) #t #f)))))))
-(def (sdlc-compliance-dossier? value)
-  (sdlc-record? SdlcComplianceDossier value))
-(def (sdlc-certification-decision? value)
-  (sdlc-record? SdlcCertificationDecision value))
+(def (sdlc-compliance-dossier? value) => :boolean
+  (if (sdlc-record? SdlcComplianceDossier value) #t #f))
+(def (sdlc-certification-decision? value) => :boolean
+  (if (sdlc-record? SdlcCertificationDecision value) #t #f))
 
-(def (bound? value project)
-  (every (lambda (slot)
-           (equal? (.ref value slot) (.ref project slot)))
-         '(subject revision scope)))
+(def (bound? value project) => :boolean
+  (if (every (lambda (slot)
+               (equal? (.ref value slot) (.ref project slot)))
+             '(subject revision scope))
+    #t #f))
 
-(def (exact-requirements? gate expected)
+(def (exact-requirements? gate (expected :~ list?)) => :boolean
   (let* ((actual (.ref gate 'requirements))
          (actual-index
           (list->hash-table-string
            (map (lambda (identity) (cons identity #t)) actual))))
-    (and (= (length actual) (length expected))
-         (= (length actual) (length (delete-duplicates/hash actual)))
-         (every (lambda (id) (hash-key? actual-index id)) expected))))
+    (if (and (= (length actual) (length expected))
+             (= (length actual) (length (delete-duplicates/hash actual)))
+             (every (lambda (id) (hash-key? actual-index id)) expected))
+      #t #f)))
 
-(def (eligible-gate? gate scope-value expected)
-  (and (object? gate)
-       (every (lambda (slot) (.slot? gate slot))
-              '(stage status assessment-scope requirements admitted?
-                reported-failures release-authorized?))
-       (eq? (.ref gate 'assessment-scope) scope-value)
-       (eq? (.ref gate 'status) 'stage-admitted)
-       (eq? (.ref gate 'admitted?) #t)
-       (eq? (.ref gate 'release-authorized?) #f)
-       (null? (.ref gate 'reported-failures))
-       (exact-requirements? gate expected)))
+(def (eligible-gate? gate (scope-value : :symbol) (expected :~ list?)) => :boolean
+  (if (and (object? gate)
+           (every (lambda (slot) (.slot? gate slot))
+                  '(stage status assessment-scope requirements admitted?
+                    reported-failures release-authorized?))
+           (eq? (.ref gate 'assessment-scope) scope-value)
+           (eq? (.ref gate 'status) 'stage-admitted)
+           (eq? (.ref gate 'admitted?) #t)
+           (eq? (.ref gate 'release-authorized?) #f)
+           (null? (.ref gate 'reported-failures))
+           (exact-requirements? gate expected))
+    #t #f))
 
-(def (catalog-identities institutional?)
+(def (catalog-identities (institutional? : :boolean)) => :list
   (map (lambda (row) (.ref row 'identity))
        (filter (lambda (row)
                  (eq? (not (.slot? row 'class-matrix)) institutional?))
@@ -150,7 +153,7 @@
        purpose: 'certification-decision
        facts: (.o dossier: dossier-value decision: decision-value))))
 
-(def (certification-slots value names)
+(def (certification-slots value (names :~ list?)) => :list
   (map (lambda (name) (.ref value name)) names))
 (def (certification-request-snapshot request)
   (unless (and (sdlc-verification-request? request)
@@ -185,7 +188,7 @@
          (certification-slots (.get Nasa7150_2D source-digests)
                               '(chapter2 chapter3 chapter4 chapter5 chapter6 appendix-c)))
         port)))))
-(def (nasa-certification-verification-adapter identity-value operation)
+(def (nasa-certification-verification-adapter (identity-value : :string) (operation : :procedure))
   (yuanxu-verification-adapter
    identity-value operation certification-request-snapshot))
 

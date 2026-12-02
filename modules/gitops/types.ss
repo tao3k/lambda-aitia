@@ -56,15 +56,20 @@
    stale-checks: {type: (List Symbol)}
    reasons: {type: (List Symbol)}})
 
-(def (gitops-profile? value)
-  (and (object? value) (.slot? value 'gitops-profile?)
-       (.ref value 'gitops-profile?)))
-(def (gitops-commit-convention? value)
-  (and (object? value) (.slot? value 'commit-convention?)
-       (.ref value 'commit-convention?) #t))
-(def (gitops-change? value) (element? GitOpsChange value))
-(def (gitops-check? value) (element? GitOpsCheck value))
-(def (gitops-decision? value) (element? GitOpsDecision value))
+(def (gitops-profile? value) => :boolean
+  (if (and (object? value) (.slot? value 'gitops-profile?)
+           (.ref value 'gitops-profile?))
+    #t #f))
+(def (gitops-commit-convention? value) => :boolean
+  (if (and (object? value) (.slot? value 'commit-convention?)
+           (.ref value 'commit-convention?))
+    #t #f))
+(def (gitops-change? value) => :boolean
+  (if (element? GitOpsChange value) #t #f))
+(def (gitops-check? value) => :boolean
+  (if (element? GitOpsCheck value) #t #f))
+(def (gitops-decision? value) => :boolean
+  (if (element? GitOpsDecision value) #t #f))
 
 (define-type (GitOpsProfileType @ Type.)
   .element?: gitops-profile?)

@@ -22,12 +22,12 @@
             (error "Incomplete Cedar relay frame"))
           (cons header body)))))))
 
-(def (forward-frame frame port)
+(def (forward-frame (frame : :pair) port)
   (write-subu8vector (car frame) 0 4 port)
   (write-subu8vector (cdr frame) 0 (u8vector-length (cdr frame)) port)
   (force-output port))
 
-(def (relay arguments)
+(def (relay (arguments :~ list?))
   (let* ((input (current-input-port))
          (output (current-output-port))
          (issuer (open-process (list path: (getenv "AITIA_CEDAR_ISSUER") arguments: arguments))))

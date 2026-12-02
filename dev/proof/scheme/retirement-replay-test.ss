@@ -9,7 +9,7 @@
         :lambda-aitia/modules/sdlc/retirement-host)
 (export retirement-replay-test)
 
-(def (invoke-action name host handoff)
+(def (invoke-action (name : :symbol) host handoff)
   (case name
     ((init Terminal) #f)
     ((RequestCancellation) (aitia-retirement-host-request-cancellation! host))
@@ -25,13 +25,13 @@
     ((Retire RetireWithoutFence) (aitia-retirement-host-retire! host))
     (else (error "unknown replay action" name))))
 
-(def (check-state host expected)
+(def (check-state host (expected :~ list?))
   (let (snapshot (aitia-retirement-host-snapshot host))
     (for-each (lambda (field)
                 (check (.ref snapshot (car field)) => (cadr field))) expected)
     (check (.ref snapshot 'handoff-in-progress?) => #f)))
 
-(def (replay lane trace)
+(def (replay (lane : :symbol) (trace :~ list?))
   (let* ((host (aitia-retirement-host))
          (calls 0)
          (expected-calls 0)

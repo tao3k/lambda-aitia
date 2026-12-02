@@ -65,7 +65,7 @@
   (or (host-entry host)
       (error "unissued or modified assurance verification Host")))
 
-(def (host-instant entry)
+(def (host-instant (entry : :vector))
   (let (now ((vector-ref entry 2)))
     (unless (and (exact-integer? now) (>= now 0))
       (error "assurance Host clock must return a nonnegative instant"))
@@ -74,12 +74,12 @@
     (vector-set! entry 4 now)
     now))
 
-(def (invalidate-host-cut! entry)
+(def (invalidate-host-cut! (entry : :vector))
   ;; A weak receipt index avoids retaining every old seal for the Host's life.
   ;; The epoch blocks all prior seals at this Host even if the old cut returns.
   (vector-set! entry 8 (+ (vector-ref entry 8) 1)))
 
-(def (host-current-snapshot entry)
+(def (host-current-snapshot (entry : :vector))
   (let (snapshot ((vector-ref entry 5)))
     (unless (and (assurance-snapshot? snapshot)
                  (assurance-snapshot-canonical? snapshot))
@@ -93,13 +93,14 @@
       (vector-set! entry 7 (string-copy current-digest)))
     snapshot))
 
-(def (host-snapshot-current? entry snapshot obligation evidence outcome)
-  (equal?
-   (assurance-verification-subject-snapshot
-    (assurance-verification-subject snapshot obligation evidence outcome))
-   (assurance-verification-subject-snapshot
-    (assurance-verification-subject
-     (host-current-snapshot entry) obligation evidence outcome))))
+(def (host-snapshot-current? (entry : :vector) snapshot obligation evidence outcome) => :boolean
+  (if (equal?
+       (assurance-verification-subject-snapshot
+        (assurance-verification-subject snapshot obligation evidence outcome))
+       (assurance-verification-subject-snapshot
+        (assurance-verification-subject
+         (host-current-snapshot entry) obligation evidence outcome)))
+    #t #f))
 
 (def (assurance-verification-host
       identity-value operation clock lease snapshot-source
@@ -143,22 +144,24 @@
 
 ;;; A configured reader returns the owner-recorded digest of an attempt, or
 ;;; #f if custody is absent or withdrawn. It must not derive it from a request.
-(def (host-execution-current? entry outcome outcome-digest)
-  (let (reader (vector-ref entry 10))
-    (or (not reader)
-        (equal? outcome-digest (reader (.ref outcome 'identity))))))
+(def (host-execution-current? (entry : :vector) (outcome :~ object?) outcome-digest) => :boolean
+  (if (let (reader (vector-ref entry 10))
+        (or (not reader)
+            (equal? outcome-digest (reader (.ref outcome 'identity)))))
+    #t #f))
 
-(def (host-seal-execution-current? entry receipt outcome)
-  (let (issued (hash-get issued-host-receipts receipt))
-    (and issued
-         (or (not (vector-ref entry 10))
-             (let (digest-value (assurance-verifier-outcome-digest outcome))
-               (and (equal? digest-value (vector-ref issued 2))
-                    (or (host-execution-current? entry outcome digest-value)
-                        (begin
-                          (hash-remove! issued-host-receipts receipt)
-                          (yuanxu-revoke-verification! (vector-ref entry 1) receipt)
-                          #f))))))))
+(def (host-seal-execution-current? (entry : :vector) receipt outcome) => :boolean
+  (if (let (issued (hash-get issued-host-receipts receipt))
+        (and issued
+             (or (not (vector-ref entry 10))
+                 (let (digest-value (assurance-verifier-outcome-digest outcome))
+                   (and (equal? digest-value (vector-ref issued 2))
+                        (or (host-execution-current? entry outcome digest-value)
+                            (begin
+                              (hash-remove! issued-host-receipts receipt)
+                              (yuanxu-revoke-verification! (vector-ref entry 1) receipt)
+                              #f)))))))
+    #t #f))
 
 ;;; An eligible report alone is never an issued seal. The configured operation
 ;;; must independently return #t over the complete frozen semantic subject.
@@ -195,17 +198,18 @@
 
 ;;; This checks a Host-issued seal; it does not promote evidence or grant an effect.
 (def (assurance-host-sealed-support?
-      host relation evidence obligation snapshot outcome receipt)
-  (let (entry (required-host-entry host))
-    (let (issued (hash-get issued-host-receipts receipt))
-      (and issued (eq? host (vector-ref issued 0))
-           (host-snapshot-current? entry snapshot obligation evidence outcome)
-           (host-outcome-inputs-current? host snapshot outcome)
-           (host-seal-execution-current? entry receipt outcome)
-           (= (vector-ref issued 1) (vector-ref entry 8))
-         (assurance-support-sealed-under-adapter?
-          relation evidence obligation snapshot outcome
-          (vector-ref entry 1) receipt (host-instant entry))))))
+      host relation evidence obligation snapshot outcome receipt) => :boolean
+  (if (let (entry (required-host-entry host))
+        (let (issued (hash-get issued-host-receipts receipt))
+          (and issued (eq? host (vector-ref issued 0))
+               (host-snapshot-current? entry snapshot obligation evidence outcome)
+               (host-outcome-inputs-current? host snapshot outcome)
+               (host-seal-execution-current? entry receipt outcome)
+               (= (vector-ref issued 1) (vector-ref entry 8))
+               (assurance-support-sealed-under-adapter?
+                relation evidence obligation snapshot outcome
+                (vector-ref entry 1) receipt (host-instant entry)))))
+    #t #f))
 
 (def (assurance-host-revoke! host receipt)
   (let* ((entry (required-host-entry host))
@@ -229,20 +233,21 @@
 ;;; Verify and Admit can be separate lifecycle stages. Admission consumes an
 ;;; exact current Host-issued seal; it must not execute a verifier again or
 ;;; refresh an expired seal from a submitted success report.
-(def (assurance-host-verification-current? host receipt snapshot obligation evidence outcome)
-  (let* ((entry (required-host-entry host))
-         (issued (hash-get issued-host-receipts receipt)))
-    (and issued (eq? host (vector-ref issued 0))
-         (host-snapshot-current? entry snapshot obligation evidence outcome)
-         (= (vector-ref issued 1) (vector-ref entry 8))
-         (host-outcome-inputs-current? host snapshot outcome)
-         (assurance-evidence-outcome-bound? snapshot evidence outcome)
-         (host-seal-execution-current? entry receipt outcome)
-         (yuanxu-verification-valid?
-          (vector-ref entry 1) receipt
-          (assurance-verification-subject snapshot obligation evidence outcome)
-          (host-instant entry))
-         (= (vector-ref issued 1) (vector-ref entry 8)))))
+(def (assurance-host-verification-current? host receipt snapshot obligation evidence outcome) => :boolean
+  (if (let* ((entry (required-host-entry host))
+             (issued (hash-get issued-host-receipts receipt)))
+        (and issued (eq? host (vector-ref issued 0))
+             (host-snapshot-current? entry snapshot obligation evidence outcome)
+             (= (vector-ref issued 1) (vector-ref entry 8))
+             (host-outcome-inputs-current? host snapshot outcome)
+             (assurance-evidence-outcome-bound? snapshot evidence outcome)
+             (host-seal-execution-current? entry receipt outcome)
+             (yuanxu-verification-valid?
+              (vector-ref entry 1) receipt
+              (assurance-verification-subject snapshot obligation evidence outcome)
+              (host-instant entry))
+             (= (vector-ref issued 1) (vector-ref entry 8))))
+    #t #f))
 
 (def (assurance-host-admit-verified host obligation evidence outcome receipt)
   (let* ((entry (required-host-entry host))
@@ -286,7 +291,7 @@
          (equal? (.ref admission 'subject-digest) (vector-ref entry 6))
          entry)))
 
-(def (current-admission-snapshot host-state issued)
+(def (current-admission-snapshot (host-state : :vector) issued)
   (and issued
        (let* ((now (host-instant host-state))
               (snapshot (host-current-snapshot host-state))
@@ -316,24 +321,26 @@
                subject now)
               snapshot))))
 
-(def (assurance-host-admission-current? host admission)
-  (let (host-state (required-host-entry host))
-    (and (current-admission-snapshot
-          host-state (admission-entry host admission)) #t)))
+(def (assurance-host-admission-current? host admission) => :boolean
+  (if (let (host-state (required-host-entry host))
+        (and (current-admission-snapshot
+              host-state (admission-entry host admission)) #t))
+    #t #f))
 
 ;;; Consume an exact Host admission as one current assurance-edge witness.
 ;;; This does not close the claim's full support set or authorize a Decision.
-(def (assurance-host-admitted-support? host relation admission)
-  (let* ((host-state (required-host-entry host))
-         (issued (admission-entry host admission)))
-    (and issued
-         (let (snapshot (current-admission-snapshot host-state issued))
-           (and snapshot
-                (assurance-candidate-support-structural?
-                 relation (vector-ref issued 8) (vector-ref issued 7)
-                 snapshot))))))
+(def (assurance-host-admitted-support? host relation admission) => :boolean
+  (if (let* ((host-state (required-host-entry host))
+             (issued (admission-entry host admission)))
+        (and issued
+             (let (snapshot (current-admission-snapshot host-state issued))
+               (and snapshot
+                    (assurance-candidate-support-structural?
+                     relation (vector-ref issued 8) (vector-ref issued 7)
+                     snapshot)))))
+    #t #f))
 
-(def (snapshot-node snapshot identity)
+(def (snapshot-node (snapshot :~ object?) (identity : :string))
   (find (lambda (node) (equal? (.ref node 'identity) identity))
         (.ref snapshot 'nodes)))
 
@@ -375,13 +382,13 @@
                                   (host-current-snapshot entry)))
                          payload))))))))
 
-(def (assurance-host-source-current? host snapshot artifact)
-  (and (host-source-payload host snapshot artifact) #t))
+(def (assurance-host-source-current? host snapshot artifact) => :boolean
+  (if (host-source-payload host snapshot artifact) #t #f))
 
 ;;; The configured operation receives these POO values as its fourth argument
 ;;; when source-reader: is present. The Host, not the operation, selects and
 ;;; validates the bytes. It rehashes the handed values after the operation.
-(def (host-materialized-inputs host snapshot outcome)
+(def (host-materialized-inputs host (snapshot :~ object?) (outcome :~ object?))
   (let loop ((remaining (.ref outcome 'inputs)) (collected '()))
     (if (null? remaining)
       (reverse collected)
@@ -402,37 +409,39 @@
                              payload: handed-payload)
                          collected)))))))
 
-(def (host-handed-inputs-current? inputs expected)
-  (let loop ((remaining inputs) (original expected))
-    (cond
-     ((null? remaining) (null? original))
-     ((null? original) #f)
-     (else
-      (let ((input (car remaining)) (fields (car original)))
-        (and (equal? (.ref input 'identity) (vector-ref fields 0))
-             (equal? (.ref input 'revision) (vector-ref fields 1))
-             (equal? (.ref input 'digest) (vector-ref fields 2))
-             (let (payload-value (.ref input 'payload))
-               (and (or (string? payload-value) (u8vector? payload-value))
-                    (equal? (source-lock-payload-digest payload-value)
-                            (vector-ref fields 2))))
-             (loop (cdr remaining) (cdr original))))))))
+(def (host-handed-inputs-current? (inputs :~ list?) (expected :~ list?)) => :boolean
+  (if (let loop ((remaining inputs) (original expected))
+        (cond
+         ((null? remaining) (null? original))
+         ((null? original) #f)
+         (else
+          (let ((input (car remaining)) (fields (car original)))
+            (and (equal? (.ref input 'identity) (vector-ref fields 0))
+                 (equal? (.ref input 'revision) (vector-ref fields 1))
+                 (equal? (.ref input 'digest) (vector-ref fields 2))
+                 (let (payload-value (.ref input 'payload))
+                   (and (or (string? payload-value) (u8vector? payload-value))
+                        (equal? (source-lock-payload-digest payload-value)
+                                (vector-ref fields 2))))
+                 (loop (cdr remaining) (cdr original)))))))
+    #t #f))
 
 ;;; An optional Host source reader strengthens issuance and currentness for
 ;;; every declared verifier input. With no configured reader the old Host
 ;;; remains a verification Host, but it cannot claim source-byte checking.
-(def (host-outcome-inputs-current? host snapshot outcome)
-  (let (entry (required-host-entry host))
-    (or (not (vector-ref entry 9))
-        (every (lambda (input)
-                 (let (artifact (snapshot-node snapshot
-                                                (.ref input 'identity)))
-                   (and artifact
-                        (assurance-host-source-current?
-                         host snapshot artifact))))
-               (.ref outcome 'inputs)))))
+(def (host-outcome-inputs-current? host (snapshot :~ object?) (outcome :~ object?)) => :boolean
+  (if (let (entry (required-host-entry host))
+        (or (not (vector-ref entry 9))
+            (every (lambda (input)
+                     (let (artifact (snapshot-node snapshot
+                                                    (.ref input 'identity)))
+                       (and artifact
+                            (assurance-host-source-current?
+                             host snapshot artifact))))
+                   (.ref outcome 'inputs))))
+    #t #f))
 
-(def (required-support-link? snapshot obligation claim)
+(def (required-support-link? (snapshot :~ object?) (obligation :~ object?) (claim :~ object?))
   (find (lambda (relation)
           (and (eq? (.ref relation 'plane) 'assurance)
                (eq? (.ref relation 'relation) 'supports)
@@ -442,7 +451,8 @@
                           '(hypothesized counterfactual)))))
         (.ref snapshot 'relations)))
 
-(def (admitted-requirement-support host host-state snapshot obligation-value admissions
+(def (admitted-requirement-support host (host-state : :vector) (snapshot :~ object?)
+                                   (obligation-value :~ object?) (admissions :~ list?)
                                    authority: (authority #f) output-digest: (output-digest #f))
   (let* ((matching
           (filter (lambda (admission)
@@ -495,8 +505,9 @@
                   (loop (cdr remaining) #t)))
               (loop (cdr remaining) saw-current?))))))))
 
-(def (required-support-row host host-state snapshot claim-value identity admissions
-                           target: (target claim-value) authority: (authority #f)
+(def (required-support-row host (host-state : :vector) (snapshot :~ object?)
+                           (claim-value :~ object?) (identity : :string) (admissions :~ list?)
+                           target: (target :~ object? := claim-value) authority: (authority #f)
                            output-digest: (output-digest #f))
   (let* ((obligation (snapshot-node snapshot identity))
          ((values reason witness)
@@ -524,14 +535,15 @@
              authority: authority output-digest: output-digest)))))
     (cons (support-assessment-row identity reason) witness)))
 
-(def (support-assessment-row identity reason)
+(def (support-assessment-row (identity : :string) reason)
   (validate AssessmentRequiredSupport
     (.o (:: @ (.ref AssessmentRequiredSupport 'proto))
         obligation: identity supported?: (not reason) blocker: reason)))
 
 ;; Review is scoped evidence for an explicit premise. A matching authority
 ;; string on its own has no standing without a current Host admission.
-(def (assumption-review-witness host host-state snapshot assumption rows admissions)
+(def (assumption-review-witness host (host-state : :vector) (snapshot :~ object?)
+                                (assumption :~ object?) (rows :~ list?) (admissions :~ list?))
   (ormap
    (lambda (row)
      (and (.ref row 'supported?)
@@ -546,7 +558,9 @@
                    witness)))))
    rows))
 
-(def (assumption-assessment host host-state snapshot claim-value rows admissions identity)
+(def (assumption-assessment host (host-state : :vector) (snapshot :~ object?)
+                            (claim-value :~ object?) (rows :~ list?) (admissions :~ list?)
+                            (identity : :string))
   (let* ((node (snapshot-node snapshot identity))
          (assumption (and node (assurance-assumption? node) node))
          (owner-value (and assumption (.ref assumption 'owner)))
@@ -575,7 +589,7 @@
 
 ;; A challenge remains visible even if its cited evidence is missing or out
 ;; of scope. Only a matching citation and defeat edge acquire trace fields.
-(def (challenge-assessment snapshot claim-value node)
+(def (challenge-assessment (snapshot :~ object?) (claim-value :~ object?) (node :~ object?))
   (let* ((identity (.ref node 'identity))
          (citation (.ref node 'evidence))
          (evidence-node (snapshot-node snapshot citation))
@@ -608,7 +622,8 @@
 
 ;; Governance can accept exposure to a residual. Its review is attached to
 ;; the Decision and never becomes a support witness for the engineering claim.
-(def (residual-disposition host host-state snapshot claim-value row admissions)
+(def (residual-disposition host (host-state : :vector) (snapshot :~ object?)
+                           (claim-value :~ object?) (row :~ object?) (admissions :~ list?))
   (let* ((residual (.ref row 'obligation))
          (decision-ids
           (delete-duplicates/hash
@@ -774,7 +789,7 @@
                          (every (lambda (row) (.ref row 'supported?)) rows))
          release-authorized?: #f))))
 
-(def (decision-depends-on-claim? snapshot decision-value claim-value)
+(def (decision-depends-on-claim? (snapshot :~ object?) (decision-value :~ object?) (claim-value :~ object?))
   (find (lambda (relation)
           (and (eq? (.ref relation 'plane) 'structural)
                (eq? (.ref relation 'relation) 'depends-on)
@@ -786,35 +801,37 @@
                           '(hypothesized counterfactual)))))
         (.ref snapshot 'relations)))
 
-(def (decision-preflight-bound? snapshot decision-value claim-value)
-  (and (assurance-decision? decision-value)
-       (assurance-claim? claim-value)
-       (let ((current-decision
-              (snapshot-node snapshot (.ref decision-value 'identity)))
-             (current-claim
-              (snapshot-node snapshot (.ref claim-value 'identity))))
-         (and current-decision (assurance-decision? current-decision)
-              current-claim (assurance-claim? current-claim)
-              (equal? (assurance-node-canonical current-decision)
-                      (assurance-node-canonical decision-value))
-              (equal? (assurance-node-canonical current-claim)
-                      (assurance-node-canonical claim-value))))
-       (eq? (.ref decision-value 'outcome) 'unknown)
-       (eq? (.ref decision-value 'state) 'unknown)
-       (equal? (.ref decision-value 'subject)
-               (.ref claim-value 'subject))
-       (equal? (.ref decision-value 'snapshot)
-               (.ref snapshot 'identity))
-       (equal? (.ref decision-value 'policy)
-               (.ref snapshot 'policy-identity))
-       (decision-depends-on-claim? snapshot decision-value claim-value)))
+(def (decision-preflight-bound? (snapshot :~ object?) decision-value claim-value) => :boolean
+  (if (and (assurance-decision? decision-value)
+           (assurance-claim? claim-value)
+           (let ((current-decision
+                  (snapshot-node snapshot (.ref decision-value 'identity)))
+                 (current-claim
+                  (snapshot-node snapshot (.ref claim-value 'identity))))
+             (and current-decision (assurance-decision? current-decision)
+                  current-claim (assurance-claim? current-claim)
+                  (equal? (assurance-node-canonical current-decision)
+                          (assurance-node-canonical decision-value))
+                  (equal? (assurance-node-canonical current-claim)
+                          (assurance-node-canonical claim-value))))
+           (eq? (.ref decision-value 'outcome) 'unknown)
+           (eq? (.ref decision-value 'state) 'unknown)
+           (equal? (.ref decision-value 'subject)
+                   (.ref claim-value 'subject))
+           (equal? (.ref decision-value 'snapshot)
+                   (.ref snapshot 'identity))
+           (equal? (.ref decision-value 'policy)
+                   (.ref snapshot 'policy-identity))
+           (decision-depends-on-claim? snapshot decision-value claim-value))
+    #t #f))
 
-(def (same-host-cut? host-state snapshot-value epoch-value)
-  (and (= epoch-value (vector-ref host-state 8))
-       (equal? (assurance-snapshot-semantic-digest snapshot-value)
-               (assurance-snapshot-semantic-digest
-                (host-current-snapshot host-state)))
-       (= epoch-value (vector-ref host-state 8))))
+(def (same-host-cut? (host-state : :vector) (snapshot-value :~ object?) (epoch-value : :integer)) => :boolean
+  (if (and (= epoch-value (vector-ref host-state 8))
+           (equal? (assurance-snapshot-semantic-digest snapshot-value)
+                   (assurance-snapshot-semantic-digest
+                    (host-current-snapshot host-state)))
+           (= epoch-value (vector-ref host-state 8)))
+    #t #f))
 
 ;;; This capability attests a currently bound *undecided* Decision candidate.
 ;;; It conveys no policy decision or effect authorization.
@@ -871,24 +888,25 @@
          (equal? (.ref preflight 'snapshot-digest) (vector-ref issued 5))
          issued)))
 
-(def (assurance-host-decision-preflight-current? host preflight)
-  (let* ((host-state (required-host-entry host))
-         (issued (decision-preflight-entry host preflight)))
-    (and issued
-         (= (vector-ref issued 7) (vector-ref host-state 8))
-         (let (snapshot-value (host-current-snapshot host-state))
-           (and (= (vector-ref issued 7) (vector-ref host-state 8))
-                (equal? (.ref snapshot-value 'digest)
-                        (vector-ref issued 5))
-                (equal? (assurance-snapshot-semantic-digest snapshot-value)
-                        (vector-ref issued 6))
-                (decision-preflight-bound?
-                 snapshot-value (vector-ref issued 8) (vector-ref issued 9))
-                (.ref (assurance-host-required-support
-                       host (vector-ref issued 9) (vector-ref issued 10))
-                      'complete?)
-                (same-host-cut?
-                 host-state snapshot-value (vector-ref issued 7)))))))
+(def (assurance-host-decision-preflight-current? host preflight) => :boolean
+  (if (let* ((host-state (required-host-entry host))
+             (issued (decision-preflight-entry host preflight)))
+        (and issued
+             (= (vector-ref issued 7) (vector-ref host-state 8))
+             (let (snapshot-value (host-current-snapshot host-state))
+               (and (= (vector-ref issued 7) (vector-ref host-state 8))
+                    (equal? (.ref snapshot-value 'digest)
+                            (vector-ref issued 5))
+                    (equal? (assurance-snapshot-semantic-digest snapshot-value)
+                            (vector-ref issued 6))
+                    (decision-preflight-bound?
+                     snapshot-value (vector-ref issued 8) (vector-ref issued 9))
+                    (.ref (assurance-host-required-support
+                           host (vector-ref issued 9) (vector-ref issued 10))
+                          'complete?)
+                    (same-host-cut?
+                     host-state snapshot-value (vector-ref issued 7))))))
+    #t #f))
 
 ;; A policy adapter may project a current preflight into its request format.
 ;; These descriptive facts convey no authority and expose no Host state.
@@ -915,14 +933,15 @@
 
 ;; The owner-configured Governance reader is the independent authority.
 ;; The provider adapter supplies its exact proposal binding and currentness.
-(def (assurance-host-governance-source host preflight key request proposal current?)
+(def (assurance-host-governance-source host preflight (key : :string) request proposal (current? : :procedure))
   (let* ((state (required-host-entry host))
          (reader (vector-ref state 11))
          (until (and reader (+ (host-instant state) (vector-ref state 3)))))
-    (def (live?)
-      (and (assurance-host-decision-preflight-current? host preflight)
-           (current?)
-           (< (host-instant state) until)))
+    (def (live?) => :boolean
+      (if (and (assurance-host-decision-preflight-current? host preflight)
+               (current?)
+               (< (host-instant state) until))
+        #t #f))
     (and reader (live?)
          (let (approved (reader (string-copy key) request proposal))
            (and (assurance-digest? approved) (live?)

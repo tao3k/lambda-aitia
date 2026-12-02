@@ -15,7 +15,7 @@
     appendix-c: "43db1ee92db397ab03d7e1446641154c9cbcc3c47505c33acb1c1f4ba2c81570"
   ))
 ;;; One macro expansion for the whole catalog; rows remain ordinary Scheme data.
-(def (catalog-row->object row)
+(def (catalog-row->object (row :~ list?))
   (let* ((id (list-ref row 0)) (section-value (list-ref row 1))
          (page (list-ref row 2)) (excerpt (list-ref row 3))
          (parts (list-ref row 4)) (notes (list-ref row 5))

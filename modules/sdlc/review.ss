@@ -12,8 +12,8 @@
 (export sdlc-project sdlc-obligation sdlc-evidence sdlc-tailoring-request
         sdlc-review)
 
-(def (same? left right slots)
-  (every (lambda (slot) (equal? (.ref left slot) (.ref right slot))) slots))
+(def (same? left right (slots :~ list?)) => :boolean
+  (if (every (lambda (slot) (equal? (.ref left slot) (.ref right slot))) slots) #t #f))
 (def (sdlc-review profile project obligation evidence requests)
   (unless (and (sdlc-profile? profile) (sdlc-project? project)
                (sdlc-obligation? obligation)

@@ -21,10 +21,10 @@
 
 (def (schema-string) '((type . "string") (minLength . 1)))
 (def (schema-boolean) '((type . "boolean")))
-(def (schema-enum values) `((enum . ,values)))
-(def (schema-array item)
+(def (schema-enum (vals :~ list?)) `((enum . ,vals)))
+(def (schema-array (item :~ list?))
   `((type . "array") (minItems . 1) (items . ,item)))
-(def (schema-object required properties)
+(def (schema-object (required :~ list?) properties)
   `((type . "object")
     (additionalProperties . #f)
     (required . ,required)

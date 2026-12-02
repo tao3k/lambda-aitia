@@ -17,12 +17,12 @@
    (map (lambda (requirement)
           (cons (.ref requirement 'identity) requirement))
         (.get Nasa7150_2D requirements))))
-(def (nasa-requirement-by-id identity-value)
+(def (nasa-requirement-by-id (identity-value : :string))
   (or (hash-get nasa-requirement-index identity-value)
       (error "unknown NASA requirement" identity-value)))
 ;;; Matrix invocation is not final applicability: clause conditions and approved
 ;;; tailoring still apply. Institutional obligations use their own source text.
-(def (nasa-matrix-invocation identity-value class-value)
+(def (nasa-matrix-invocation (identity-value : :string) (class-value : :symbol))
   (unless (memq class-value '(a b c d e f)) (error "invalid NASA software class"))
   (let ((requirement (nasa-requirement-by-id identity-value)))
     (if (.slot? requirement 'class-matrix)
@@ -32,7 +32,7 @@
 (export nasa-trace-rules nasa-applicability nasa-project-obligations)
 ;;; Table 1, section 3.12.1. One relation supports both lookup directions;
 ;;; storing a second reversed edge is not required by this model.
-(def (nasa-trace-rules class-value)
+(def (nasa-trace-rules (class-value : :symbol)) => :list
   (unless (memq class-value '(a b c d e f)) (error "invalid NASA software class"))
   (append
     (if (memq class-value '(a b c f))
@@ -45,7 +45,7 @@
     (if (memq class-value '(a b c d f))
       (list (sdlc-trace-rule "SWE-052/verification" 'requirement 'verification)
             (sdlc-trace-rule "SWE-052/nonconformances" 'requirement 'nonconformance)) '())))
-(def (context-fact context key)
+(def (context-fact (context :~ object?) (key : :symbol))
   (if (.slot? context key)
     (let ((value (.ref context key)))
       (unless (or (boolean? value) (eq? value 'unknown)) (error "invalid NASA context fact" key))
@@ -57,7 +57,7 @@
 (def (truth-and left right)
   (cond ((or (eq? left #f) (eq? right #f)) #f)
         ((and (eq? left #t) (eq? right #t)) #t) (else 'unknown)))
-(def (project-category-trigger context)
+(def (project-category-trigger (context :~ object?))
   ;; Project category and payload risk class are separate from software class.
   (truth-or (context-fact context 'category-1?)
             (truth-and (context-fact context 'category-2?)
@@ -78,13 +78,13 @@
                 nasa-unconditional-requirements)
            (map (lambda (id) (cons id 'institutional))
                 nasa-institutional-requirements))))
-(def (nasa-rule-mode id)
+(def (nasa-rule-mode (id : :string))
   (let (entry (hash-get nasa-rule-mode-index id))
     (if entry
       entry
       (error "NASA requirement has no reviewed applicability rule" id))))
 
-(def (nasa-condition id class-value context)
+(def (nasa-condition (id : :string) (class-value : :symbol) (context :~ object?))
   (cond
    ((member id '("SWE-023" "SWE-219" "SWE-220")) (context-fact context 'safety-critical?))
    ((equal? id "SWE-134")
@@ -114,7 +114,7 @@
    (else (case (nasa-rule-mode id)
            ((unconditional institutional) #t)
            (else (error "missing conditional NASA implementation" id))))))
-(def (nasa-applicability identity-value class-value context)
+(def (nasa-applicability (identity-value : :string) (class-value : :symbol) context)
   (unless (object? context) (error "NASA context must be POO-native"))
   (let* ((row (nasa-requirement-by-id identity-value))
          (invocation-value (nasa-matrix-invocation identity-value class-value))
@@ -128,6 +128,6 @@
         software-class: class-value status: status-value invocation: invocation-value
         source-url: (.ref row 'source-url) section: (.ref row 'section)
         tailoring: 'not-approved assessment: 'not-evaluated)))
-(def (nasa-project-obligations class-value context)
+(def (nasa-project-obligations (class-value : :symbol) context) => :list
   (map (lambda (r) (nasa-applicability (.ref r 'identity) class-value context))
        (.get Nasa7150_2D requirements)))

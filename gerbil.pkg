@@ -5,5 +5,5 @@
 ;;; Independent AITIA package identity. Importing the package does not run
 ;;; verification, authorize release, or execute an effect.
 (package: lambda-aitia
- depend: ("github.com/tao3k/agentic-ai-lab@70ee00fe634b32387cbc4c8a69f048ea1fba31a0"
-          "github.com/hardenedlinux/deterministic-engineering@9d3e3cb3a7880dfc6d4d67dcb48a5c43a5742f64"))
+ depend: ("github.com/tao3k/agentic-ai-lab@937cff758b17b8a1c050084bb8a024a527875507"
+          "github.com/hardenedlinux/deterministic-engineering@05e43eca5c9120f6f4185cfe0e72a2d04881f22d"))

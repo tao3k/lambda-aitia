@@ -37,7 +37,7 @@
       (error "retirement Host mutation during effect handoff"))
     current-state))
 
-(def (state-view state)
+(def (state-view (state :~ object?))
   (.o kind: 'aitia.retirement-ingress-state.v1
       active?: (.ref state 'active?)
       queued?: (.ref state 'queued?)
@@ -54,14 +54,17 @@
       attempted?: (.ref state 'attempted?)
       handoff-in-progress?: (.ref state 'handoff-in-progress?)))
 
-(def (receipt action-name current-state was-accepted? rejection-reason did-handoff?)
+(def (receipt (action-name : :symbol) (current-state :~ object?)
+              (was-accepted? : :boolean) (rejection-reason : :symbol)
+              (did-handoff? : :boolean))
   (.o kind: 'aitia.retirement-ingress-receipt.v1
       action: action-name accepted?: was-accepted? reason: rejection-reason
       state: (state-view current-state)
       handoff-executed?: did-handoff?
       durable?: #f distributed-authority?: #f))
 
-(def (publish host action state accepted? reason)
+(def (publish (host :~ object?) (action : :symbol) (state :~ object?)
+              (accepted? : :boolean) (reason : :symbol))
   (hash-put! retirement-host-states host state)
   (receipt action state accepted? reason #f))
 

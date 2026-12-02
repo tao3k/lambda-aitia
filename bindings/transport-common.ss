@@ -26,31 +26,31 @@
                    array-as-vector: #f
                    object-as-hash: #t))
 
-(def (assert-aitia-input-budget! payload)
+(def (assert-aitia-input-budget! (payload : :string))
   (when (> (u8vector-length (string->utf8 payload)) +aitia-max-input-bytes+)
     (error "AITIA input exceeds 4 MiB")))
 
-(def (read-aitia-json text)
+(def (read-aitia-json (text : :string))
   (string->json text +aitia-json-read-options+))
 
-(def (json-required object field)
+(def (json-required (object :~ hash-table?) field)
   (or (hash-get object field)
       (error "missing Aitia input field" field)))
 
-(def (json-symbol object field)
+(def (json-symbol (object :~ hash-table?) field)
   (string->symbol (json-required object field)))
 
-(def (json-list object field)
+(def (json-list (object :~ hash-table?) field)
   (let (value (json-required object field))
     (cond
      ((list? value) value)
      ((vector? value) (vector->list value))
      (else (error "Aitia input field must be an array" field)))))
 
-(def (symbols->json values)
-  (list->vector (map symbol->string values)))
+(def (symbols->json (vals :~ list?))
+  (list->vector (map symbol->string vals)))
 
-(def (replay-cut project-id row)
+(def (replay-cut (project-id : :string) (row :~ hash-table?))
   (.o project: project-id
       workspace: (json-required row "workspace")
       change: (json-required row "change")

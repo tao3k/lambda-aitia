@@ -3,7 +3,7 @@
 ;;;
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .o .ref)
+(import (only-in :clan/poo/object .o .ref object?)
         (only-in :std/crypto/digest sha256)
         (only-in :gerbil/core list-sort string->utf8)
         :std/list/list
@@ -30,8 +30,8 @@
         assurance-plan-verification assurance-explain-verifier-choices
         assurance-derive-composition-requirements)
 
-(def (capability<? left right)
-  (string<? (symbol->string left) (symbol->string right)))
+(def (capability<? (left : :symbol) (right : :symbol)) => :boolean
+  (if (string<? (symbol->string left) (symbol->string right)) #t #f))
 
 ;;; Capabilities describe available adapters; this value cannot invoke one.
 (def (assurance-verification-policy identity-value revision-value capability-values)
@@ -45,7 +45,7 @@
        (list-sort capability<? (delete-duplicates/hash capability-values))
        planner-executes?: #f grants-authority?: #f)))
 
-(def (assurance-node-semantic-slots kind)
+(def (assurance-node-semantic-slots (kind : :symbol))
   (case kind
     ((artifact) '(owner media-kind provenance))
     ((claim) '(subject predicate assumptions defeaters support-requirements
@@ -74,7 +74,7 @@
 ;;; The context projection excludes only the obligation's own binding slots.
 ;;; Every other semantic change, including another obligation or relation,
 ;;; changes the context digest without creating a self-referential hash.
-(def (assurance-node-context-canonical node)
+(def (assurance-node-context-canonical (node :~ object?))
   (if (assurance-obligation? node)
     (list (.ref node 'identity) (.ref node 'kind) (.ref node 'revision)
           (.ref node 'state) (.ref node 'content-digest)
@@ -95,14 +95,14 @@
      (string->utf8
       (call-with-output-string (lambda (port) (write value port))))))))
 
-(def (canonical<? left right)
-  (string<? (car left) (car right)))
-(def (canonical-objects input-values projection)
+(def (canonical<? (left : :pair) (right : :pair)) => :boolean
+  (if (string<? (car left) (car right)) #t #f))
+(def (canonical-objects (input-values :~ list?) (projection : :procedure))
   (list-sort canonical<? (map projection input-values)))
 
 ;;; Returns canonical unique objects and conflicting identities.  Equal
 ;;; duplicates collapse; unequal duplicates never use last-write-wins.
-(def (deduplicate input-values projection)
+(def (deduplicate (input-values :~ list?) (projection : :procedure))
   (let loop ((rest input-values) (seen '()) (unique '()) (conflicts '()))
     (if (null? rest)
       (values (reverse unique) (list-sort string<? conflicts))
@@ -121,16 +121,16 @@
                 (if (member identity conflicts) conflicts
                     (cons identity conflicts)))))))))
 
-(def (known-identities nodes)
+(def (known-identities (nodes :~ list?))
   (map (lambda (node) (.ref node 'identity)) nodes))
-(def (relation-unresolved relation identities)
+(def (relation-unresolved (relation :~ object?) (identities :~ list?))
   (let ((source (.ref relation 'source)) (target (.ref relation 'target)))
     (append (if (member source identities) '() (list source))
             (if (member target identities) '() (list target)))))
-(def (ordered-unique-text input-values)
+(def (ordered-unique-text (input-values :~ list?))
   (list-sort string<? (delete-duplicates/hash input-values)))
 
-(def (canonical-bindings input-values)
+(def (canonical-bindings (input-values :~ list?))
   (let loop ((rest (list-sort
                     (lambda (left right)
                       (string<? (car left) (car right)))
@@ -151,13 +151,13 @@
          (else
           (loop (cdr rest) seen result (cons identity conflicts))))))))
 
-(def (inventory-node nodes identity)
+(def (inventory-node (nodes :~ list?) (identity : :string))
   (find (lambda (node) (string=? (.ref node 'identity) identity)) nodes))
 
 ;;; Snapshot bindings are semantic claims about the exact node inventory, not
 ;;; free-standing metadata.  Missing identities retain an unknown frontier;
 ;;; wrong kinds or revisions are contradictory and therefore conflicted.
-(def (binding-resolution bindings expected-kind nodes)
+(def (binding-resolution (bindings :~ list?) (expected-kind : :symbol) (nodes :~ list?))
   (let loop ((rest bindings) (missing '()) (conflicts '()))
     (if (null? rest)
       (values (ordered-unique-text missing) (ordered-unique-text conflicts))
@@ -173,7 +173,7 @@
           (loop (cdr rest) missing (cons identity conflicts)))
          (else (loop (cdr rest) missing conflicts)))))))
 
-(def (evidence-resolution identities nodes)
+(def (evidence-resolution (identities :~ list?) (nodes :~ list?))
   (let loop ((rest identities) (missing '()) (conflicts '()))
     (if (null? rest)
       (values (ordered-unique-text missing) (ordered-unique-text conflicts))
@@ -299,27 +299,28 @@
 
 ;;; A Host source must supply a self-consistent snapshot, not an editable POO
 ;;; presentation whose displayed digest/context no longer match its inventory.
-(def (assurance-snapshot-canonical? snapshot)
-  (and (assurance-snapshot? snapshot)
-       (let (rebuilt
-             (assurance-snapshot
-              (.ref snapshot 'identity) (.ref snapshot 'revision)
-              (.ref snapshot 'graph-identity)
-              (.ref snapshot 'source-revisions)
-              (.ref snapshot 'claim-revisions)
-              (.ref snapshot 'fact-cut)
-              (.ref snapshot 'policy-identity)
-              (.ref snapshot 'policy-revision)
-              (.ref snapshot 'nodes) (.ref snapshot 'relations)
-              evidence-identities: (.ref snapshot 'evidence-identities)
-              unresolved: (.ref snapshot 'unresolved)))
-         (and (equal? (.ref snapshot 'digest) (.ref rebuilt 'digest))
-              (equal? (.ref snapshot 'context-digest)
-                      (.ref rebuilt 'context-digest))
-              (eq? (.ref snapshot 'state) (.ref rebuilt 'state))
-              (equal? (.ref snapshot 'conflicts) (.ref rebuilt 'conflicts))
-              (equal? (.ref snapshot 'unresolved)
-                      (.ref rebuilt 'unresolved))))))
+(def (assurance-snapshot-canonical? snapshot) => :boolean
+  (if (and (assurance-snapshot? snapshot)
+           (let (rebuilt
+                 (assurance-snapshot
+                  (.ref snapshot 'identity) (.ref snapshot 'revision)
+                  (.ref snapshot 'graph-identity)
+                  (.ref snapshot 'source-revisions)
+                  (.ref snapshot 'claim-revisions)
+                  (.ref snapshot 'fact-cut)
+                  (.ref snapshot 'policy-identity)
+                  (.ref snapshot 'policy-revision)
+                  (.ref snapshot 'nodes) (.ref snapshot 'relations)
+                  evidence-identities: (.ref snapshot 'evidence-identities)
+                  unresolved: (.ref snapshot 'unresolved)))
+             (and (equal? (.ref snapshot 'digest) (.ref rebuilt 'digest))
+                  (equal? (.ref snapshot 'context-digest)
+                          (.ref rebuilt 'context-digest))
+                  (eq? (.ref snapshot 'state) (.ref rebuilt 'state))
+                  (equal? (.ref snapshot 'conflicts) (.ref rebuilt 'conflicts))
+                  (equal? (.ref snapshot 'unresolved)
+                          (.ref rebuilt 'unresolved)))))
+    #t #f))
 
 ;;; Binding is explicit: snapshot construction never silently upgrades an old
 ;;; obligation. The caller must reconstruct the final snapshot with this value;
@@ -339,16 +340,16 @@
          snapshot-revision: bound-revision
          snapshot-context-digest: bound-context))))
 
-(def (identity-member? identity values)
-  (if (member identity values) #t #f))
-(def (ordered-unique input-values)
+(def (identity-member? (identity : :string) (input-values :~ list?)) => :boolean
+  (if (member identity input-values) #t #f))
+(def (ordered-unique (input-values :~ list?))
   (ordered-unique-text input-values))
-(def (node-by-identity nodes identity)
+(def (node-by-identity (nodes :~ list?) (identity : :string))
   (let loop ((rest nodes))
     (cond ((null? rest) #f)
           ((string=? (.ref (car rest) 'identity) identity) (car rest))
           (else (loop (cdr rest))))))
-(def (impacted-kind-identities nodes impacted kind)
+(def (impacted-kind-identities (nodes :~ list?) (impacted :~ list?) (kind : :symbol))
   (ordered-unique
    (map (lambda (node) (.ref node 'identity))
         (filter (lambda (node)
@@ -391,8 +392,9 @@
 ;;; invalidation closure. It deliberately does not make a new obligation: a
 ;;; revised claim or policy may require a different question or evidence kind,
 ;;; and inserting an obligation would change the target snapshot context.
-(def (replacement-requirement-blocker source-obligation source target
-                                      change-unresolved)
+(def (replacement-requirement-blocker (source-obligation :~ object?)
+                                      (source :~ object?) (target :~ object?)
+                                      (change-unresolved :~ list?))
   (let ((source-claim
          (node-by-identity (.ref source 'nodes)
                            (.ref source-obligation 'claim)))
@@ -501,23 +503,25 @@
 ;;; in the caller's draft.  Only its snapshot binding is filled here.  The
 ;;; derivation is replayed against exact source/draft digests so a forged or
 ;;; unrelated receipt cannot be used to promote a candidate.
-(def (snapshot-canonical? snapshot)
-  (let ((rebuilt
-         (assurance-snapshot
-          (.ref snapshot 'identity) (.ref snapshot 'revision)
-          (.ref snapshot 'graph-identity)
-          (.ref snapshot 'source-revisions) (.ref snapshot 'claim-revisions)
-          (.ref snapshot 'fact-cut) (.ref snapshot 'policy-identity)
-          (.ref snapshot 'policy-revision)
-          (.ref snapshot 'nodes) (.ref snapshot 'relations)
-          evidence-identities: (.ref snapshot 'evidence-identities)
-          unresolved: (.ref snapshot 'unresolved))))
-    (and (equal? (.ref rebuilt 'digest) (.ref snapshot 'digest))
-         (equal? (.ref rebuilt 'context-digest)
-                 (.ref snapshot 'context-digest)))))
+(def (snapshot-canonical? (snapshot :~ object?)) => :boolean
+  (if (let ((rebuilt
+             (assurance-snapshot
+              (.ref snapshot 'identity) (.ref snapshot 'revision)
+              (.ref snapshot 'graph-identity)
+              (.ref snapshot 'source-revisions) (.ref snapshot 'claim-revisions)
+              (.ref snapshot 'fact-cut) (.ref snapshot 'policy-identity)
+              (.ref snapshot 'policy-revision)
+              (.ref snapshot 'nodes) (.ref snapshot 'relations)
+              evidence-identities: (.ref snapshot 'evidence-identities)
+              unresolved: (.ref snapshot 'unresolved))))
+        (and (equal? (.ref rebuilt 'digest) (.ref snapshot 'digest))
+             (equal? (.ref rebuilt 'context-digest)
+                     (.ref snapshot 'context-digest))))
+    #t #f))
 
-(def (replacement-declaration-blocker derivation source draft
-                                      source-id candidate-id)
+(def (replacement-declaration-blocker (derivation :~ object?) (source :~ object?)
+                                      (draft :~ object?)
+                                      (source-id : :string) (candidate-id : :string))
   (let* ((expected
           (assurance-derive-replacement-requirements
            (.ref derivation 'identity) source draft (.ref derivation 'changed)))
@@ -634,7 +638,7 @@
 ;;; A structural 'composes edge declares a composite claim's components.
 ;;; Only an independent, explicitly linked and current obligation can answer
 ;;; its composition question; this receipt never discharges that obligation.
-(def (composition-component-ids snapshot composition-id)
+(def (composition-component-ids (snapshot :~ object?) (composition-id : :string))
   (ordered-unique-text
    (map (lambda (relation) (.ref relation 'target))
         (filter (lambda (relation)
@@ -642,7 +646,7 @@
                        (equal? (.ref relation 'source) composition-id)))
                 (.ref snapshot 'relations)))))
 
-(def (composition-direct-obligations snapshot composition-id claim-node)
+(def (composition-direct-obligations (snapshot :~ object?) (composition-id : :string) claim-node)
   (if (not (assurance-claim? claim-node))
     '()
     (ordered-unique-text
@@ -670,17 +674,19 @@
                (.ref snapshot 'relations))))
        (.ref snapshot 'nodes))))))
 
-(def (composition-current-obligation? snapshot obligation-id)
-  (let ((obligation (node-by-identity (.ref snapshot 'nodes) obligation-id)))
-    (and (assurance-obligation? obligation)
-         (equal? (.ref obligation 'snapshot) (.ref snapshot 'identity))
-         (equal? (.ref obligation 'snapshot-revision)
-                 (.ref snapshot 'revision))
-         (equal? (.ref obligation 'snapshot-context-digest)
-                 (.ref snapshot 'context-digest)))))
+(def (composition-current-obligation? (snapshot :~ object?) (obligation-id : :string)) => :boolean
+  (if (let ((obligation (node-by-identity (.ref snapshot 'nodes) obligation-id)))
+        (and (assurance-obligation? obligation)
+             (equal? (.ref obligation 'snapshot) (.ref snapshot 'identity))
+             (equal? (.ref obligation 'snapshot-revision)
+                     (.ref snapshot 'revision))
+             (equal? (.ref obligation 'snapshot-context-digest)
+                     (.ref snapshot 'context-digest))))
+    #t #f))
 
-(def (composition-requirement-blocker snapshot composition-claim
-                                      component-ids direct-ids current-ids)
+(def (composition-requirement-blocker (snapshot :~ object?) composition-claim
+                                      (component-ids :~ list?) (direct-ids :~ list?)
+                                      (current-ids :~ list?))
   (cond
    ((pair? (.ref snapshot 'conflicts)) 'conflicted-snapshot)
    ((pair? (.ref snapshot 'unresolved)) 'unresolved-frontier)
@@ -761,9 +767,10 @@
 ;;; Phase 3 selection boundary. This plan names only obligations already bound
 ;;; to the supplied snapshot. Deriving replacement revisions and invoking
 ;;; verifiers belong to later phases; neither can be inferred from a change.
-(def (verification-base-blocker obligation snapshot capabilities
-                                unresolved conflicts cyclic-ids
-                                prerequisites planned-ids)
+(def (verification-base-blocker (obligation :~ object?) (snapshot :~ object?)
+                                (capabilities :~ list?) (unresolved :~ list?)
+                                (conflicts :~ list?) (cyclic-ids :~ list?)
+                                (prerequisites :~ list?) (planned-ids :~ list?))
   (cond
    ((pair? conflicts) 'conflicted-snapshot)
    ((pair? unresolved) 'unresolved-frontier)
@@ -940,12 +947,13 @@
 
 ;;; Candidate selection is a pure explanation over explicit declarations.
 ;;; It does not establish that an adapter is installed, runnable or trusted.
-(def (verifier-candidate-matches? candidate request)
-  (and (memq (.ref request 'evidence-kind)
-             (.ref candidate 'evidence-kinds))
-       (eq? (.ref request 'capability) (.ref candidate 'capability))))
+(def (verifier-candidate-matches? (candidate :~ object?) (request :~ object?)) => :boolean
+  (if (and (memq (.ref request 'evidence-kind)
+                 (.ref candidate 'evidence-kinds))
+           (eq? (.ref request 'capability) (.ref candidate 'capability)))
+    #t #f))
 
-(def (verifier-choice-reason candidate request selected-candidate)
+(def (verifier-choice-reason (candidate :~ object?) (request :~ object?) selected-candidate)
   (cond
    ((not (.ref request 'selected?)) 'request-blocked)
    ((not (memq (.ref request 'evidence-kind)

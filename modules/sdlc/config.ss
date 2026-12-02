@@ -4,7 +4,7 @@
 
 ;;; Legacy module-selection projection is standard-free. The NASA Standard is
 ;;; selected through its own typed nasa/sdlc Module Profile, not an SDLC flag.
-(import (only-in :clan/poo/object .o .get)
+(import (only-in :clan/poo/object .o .get object?)
         (rename-in (only-in "../assurance/config.ss" Config) (Config Assurance))
         "types.ss" "objects.ss" "func.ss" "review.ss" "impact.ss"
         "design.ss" "implementation.ss" "verification.ss")
@@ -12,7 +12,7 @@
 
 (def accepts-standard? standard-profile?)
 
-(def (make-sdlc-scope assurance)
+(def (make-sdlc-scope (assurance :~ object?))
   (def digest (make-sdlc-design-contract-digester (.get assurance digest)))
   (def implementation (make-sdlc-implementation assurance digest))
   (.o profile: SdlcProfile standard-profile: StandardProfile.

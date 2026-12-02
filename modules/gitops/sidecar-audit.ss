@@ -28,7 +28,7 @@
 (def +sidecar-audit-engine-mutex+ (make-mutex 'sidecar-audit-engine))
 (def +sidecar-audit-engine-cell+ (box #f))
 
-(def (opt-slot obj key default)
+(def (opt-slot obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
@@ -424,15 +424,16 @@
         (set-box! +sidecar-audit-engine-cell+ engine)
         engine)))
 
-(def (non-empty-string? x)
-  (and (string? x) (> (string-length x) 0)))
+(def (non-empty-string? x) => :boolean
+  (if (and (string? x) (> (string-length x) 0)) #t #f))
 
-(def (sha256-digest? x)
-  (and (string? x) (string-prefix? "sha256:" x) (> (string-length x) 7)))
+(def (sha256-digest? x) => :boolean
+  (if (and (string? x) (string-prefix? "sha256:" x) (> (string-length x) 7)) #t #f))
 
-(def (polluted-path? path forbidden-prefixes)
-  (and (string? path)
-       (ormap (lambda (prefix) (string-prefix? prefix path)) forbidden-prefixes)))
+(def (polluted-path? path (forbidden-prefixes :~ list?)) => :boolean
+  (if (and (string? path)
+           (ormap (lambda (prefix) (string-prefix? prefix path)) forbidden-prefixes))
+    #t #f))
 
 ;;; Pure POO entry point for Scheme/ASCENT detached sidecar audit derivation.
 ;;; `input` is a POO object carrying RFC 0022 slots plus optional RFC 0023 slots:

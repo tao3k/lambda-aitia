@@ -16,14 +16,14 @@
 
 (def issued-cedar-requests (make-hash-table-eq weak-keys: #t))
 
-(def (cedar-request-fingerprint request)
+(def (cedar-request-fingerprint (request :~ object?))
   ;; Freeze a value digest, not aliases to caller-visible mutable strings.
   (assurance-canonical-digest
    (list (.ref request 'principal) (.ref request 'action)
          (.ref request 'resource) (.alist (.ref request 'context))
          (.ref request 'intent) (.alist (.ref request 'handoff)))))
 
-(def (assurance-host-cedar-request host preflight action-value intent-value handoff-value)
+(def (assurance-host-cedar-request host preflight (action-value : :string) (intent-value : :string) handoff-value)
   (unless (agentic-ai-lab-cedar-runtime-handoff? handoff-value)
     (error "Decision Cedar projection requires an Agentic AI Lab runtime handoff"))
   (let (binding (assurance-host-current-preflight-binding host preflight))
@@ -49,16 +49,17 @@
                   (hash-put! issued-cedar-requests request (vector host preflight fingerprint))
                   request))))))
 
-(def (assurance-host-cedar-request-current? host request)
-  (let (issued (hash-get issued-cedar-requests request))
-    (and issued
-         (eq? host (vector-ref issued 0))
-         (agentic-ai-lab-cedar-authorization-request? request)
-         (object? (.ref request 'context))
-         (agentic-ai-lab-cedar-runtime-handoff? (.ref request 'handoff))
-         (equal? (cedar-request-fingerprint request) (vector-ref issued 2))
-         (assurance-host-decision-preflight-current? host (vector-ref issued 1))
-         (equal? (cedar-request-fingerprint request) (vector-ref issued 2)))))
+(def (assurance-host-cedar-request-current? host request) => :boolean
+  (if (let (issued (hash-get issued-cedar-requests request))
+        (and issued
+             (eq? host (vector-ref issued 0))
+             (agentic-ai-lab-cedar-authorization-request? request)
+             (object? (.ref request 'context))
+             (agentic-ai-lab-cedar-runtime-handoff? (.ref request 'handoff))
+             (equal? (cedar-request-fingerprint request) (vector-ref issued 2))
+             (assurance-host-decision-preflight-current? host (vector-ref issued 1))
+             (equal? (cedar-request-fingerprint request) (vector-ref issued 2))))
+    #t #f))
 
 (def (assurance-host-cedar-source-admission host request policy-context)
   (unless (and (object? policy-context)

@@ -16,9 +16,6 @@
         (only-in :tao3k/yuanxu/configuration/json config-defaults)
         (rename-in (only-in :deterministic-engineering/config Config)
                    (Config DeDefaultConfig))
-        (only-in :deterministic-engineering/library/verification-flow/objects
-                 FormalMethodResponsibilityMatrix
-                 route-formal-method-for-obligation)
         (only-in :deterministic-engineering/library/verification-flow/monitoring-projection
                  DeModuleMonitoringCatalog
                  lookup-de-monitoring-spec
@@ -63,8 +60,6 @@
       formal-library-catalog: DeFormalLibraryCatalog
       lookup-formal-library: lookup-de-formal-library-entry
       project-formal-library: project-formal-library-catalog-for-modules
-      formal-method-matrix: FormalMethodResponsibilityMatrix
-      route-formal-method: route-formal-method-for-obligation
       evaluate-dynamic-dag: evaluate-dynamic-verification-dag
       parse-org-catalog: parse-de-org-catalog
       resolve-subdomain-toggles: resolve-de-subdomain-toggles

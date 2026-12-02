@@ -90,8 +90,16 @@ pub(super) fn validate_c_test_argv(argv: &[String]) -> Result<()> {
 fn is_allowed_c_flag(raw: &str, flag: &str) -> bool {
     if matches!(
         raw,
-        "-g" | "-O0" | "-O1" | "-O2" | "-Wall" | "-Wextra" | "-Werror" | "-pedantic"
-            | "-lm" | "-lpthread" | "-fno-omit-frame-pointer"
+        "-g" | "-O0"
+            | "-O1"
+            | "-O2"
+            | "-Wall"
+            | "-Wextra"
+            | "-Werror"
+            | "-pedantic"
+            | "-lm"
+            | "-lpthread"
+            | "-fno-omit-frame-pointer"
     ) {
         return true;
     }
@@ -120,10 +128,7 @@ fn is_allowed_c_flag(raw: &str, flag: &str) -> bool {
                 .all(|part| matches!(part, "address" | "undefined" | "thread" | "bounds"));
     }
     if let Some(warn) = flag.strip_prefix("Wno-") {
-        return !warn.is_empty()
-            && warn
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        return !warn.is_empty() && warn.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
     }
     false
 }

@@ -40,7 +40,7 @@
     (yuanxu-graph-edge 'queued-job 'reviewed-recovery 'USES_CAPABILITY)
     (yuanxu-graph-edge 'verify-queued-retry 'queued-job 'VERIFIES))))
 
-(def (fixture-event id kind position parents modality committed?)
+(def (fixture-event (id : :string) (kind : :symbol) (position : :fixnum) (parents :~ list?) (modality : :symbol) (committed? : :boolean))
   (agentic-ai-lab-causal-event
    id "job-executor/retirement-fixture" kind
    (agentic-ai-lab-temporal-observation

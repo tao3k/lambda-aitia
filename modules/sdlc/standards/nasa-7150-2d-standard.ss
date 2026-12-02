@@ -7,7 +7,7 @@
 ;;; Applicability, review, and certification algorithms live in their own
 ;;; standard modules and do not enter the Profile import closure.
 
-(import (only-in :clan/poo/object .get .o .ref)
+(import (only-in :clan/poo/object .get .o .ref object?)
         (only-in "sources.ss"
                  Nasa7150_2DSourcesLock))
 (export make-nasa-7150-2d-standard)
@@ -15,7 +15,7 @@
 (def chapter3-url
   "https://nodis3.gsfc.nasa.gov/displayDir.cfm?Internal_ID=N_PR_7150_002D_&page_name=Chapter3")
 
-(def (make-nasa-7150-2d-standard standard-prototype catalog)
+(def (make-nasa-7150-2d-standard (standard-prototype :~ object?) (catalog :~ object?))
   (.o (:: @ standard-prototype) identity: "nasa/sdlc/npr-7150.2" edition: "D"
       source-lock-digest: (.ref Nasa7150_2DSourcesLock 'digest)
       source-url: chapter3-url verified-on: "2026-09-12"

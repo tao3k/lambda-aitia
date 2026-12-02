@@ -5,7 +5,7 @@
         (only-in :gerbil/core list-sort string-contains string-suffix?)
         (only-in :std/list/list append-map delete-duplicates/hash find)
         (only-in :tao3k/yuanxu/module-system/feature/source-lock-feature source-lock-payload-digest)
-        (only-in :clan/poo/object .get .o .cc .ref .slot?)
+        (only-in :clan/poo/object .get .o .cc .ref .slot? object?)
         (only-in :clan/poo/type element?)
         (only-in :gerbil-ascent/program/syntax ascent)
         (only-in :gerbil-ascent/program/api
@@ -33,7 +33,7 @@
         gitops-nasa-draft-requirements gitops-nasa-commit-description
         gitops-commit-model-assessment)
 
-(def (gitops-commit-model-assessment enabled? paths observation)
+(def (gitops-commit-model-assessment (enabled? : :boolean) (paths :~ list?) observation)
   (let* ((affected (filter (lambda (path) (string-suffix? ".sysml" path)) paths))
          (model (and (hash-table? observation) (hash-get observation "report")))
          (identity-value (and (hash-table? model) (hash-get model "modelHash")))
@@ -136,7 +136,7 @@
         (set-box! +commit-evidence-engine-cell+ engine)
         engine)))
 
-(def (cut-row cut)
+(def (cut-row (cut :~ object?))
   (list (.get cut project) (.get cut workspace) (.get cut change)
         (.get cut operation) (.get cut commit) (.get cut tree)
         (call-with-output-string
@@ -213,7 +213,7 @@
 
 ;; Both inventories are supplied by the caller for the same captured cut.
 ;; A resolved reference says nothing about the result of executing a check.
-(def (gitops-model-gaps mappings design-elements properties)
+(def (gitops-model-gaps (mappings :~ list?) (design-elements :~ list?) (properties :~ list?))
   (let* ((declared (map (lambda (row)
                          (list (.get row design) (.get row model) (.get row property)))
                        mappings))
@@ -239,7 +239,7 @@
           missing-property: (rows 'missing_property)
           resolved-mapping: (rows 'resolved_mapping)))))
 
-(def (observation-fields expected producer)
+(def (observation-fields (expected :~ object?) (producer : :string))
   (append (map cons '("PROJECT" "WORKSPACE" "CHANGE" "OPERATION" "COMMIT" "TREE" "PARENTS")
                (cut-row (.get expected cut)))
           (list (cons "PRODUCER" producer)
@@ -249,10 +249,11 @@
 
 ;; The caller supplies an independently trusted execution observation.
 ;; Matching the Runtime receipt binds it to that independently supplied input.
-(def (gitops-admit-commit-observation source expected expected-producer)
+(def (gitops-admit-commit-observation (source : :string) (expected :~ object?)
+                                      (expected-producer : :string))
   (admit-observation source expected (observation-fields expected expected-producer)))
 
-(def (admit-observation source expected fields)
+(def (admit-observation (source : :string) (expected :~ object?) (fields :~ list?))
   (with-catch
    (lambda (_) #f)
    (lambda ()
@@ -265,50 +266,56 @@
 
 ;; Source and report digests are from the runtime-owned process observation.
 ;; The Runtime receipt must match every independently observed field.
-(def (gitops-assess-replay-observation current source expected selector input-digest report-digest)
+(def (gitops-assess-replay-observation (current :~ object?) (source : :string)
+                                       (expected :~ object?) (selector : :string)
+                                       (input-digest : :string) (report-digest : :string))
   (let (admitted (admit-observation source expected
                                       (replay-fields expected selector input-digest report-digest)))
     (and admitted
          (gitops-commit-evidence current (list (.get expected obligation)) (list admitted)))))
 
-(def (replay-fields expected selector input-digest report-digest)
+(def (replay-fields (expected :~ object?) (selector : :string)
+                    (input-digest : :string) (report-digest : :string))
   (append (observation-fields expected "aitia-runtime/pytest")
           (list (cons "METHOD" "pytest") (cons "SELECTOR" selector)
                 (cons "SOURCE_SHA256" input-digest) (cons "REPORT_SHA256" report-digest))))
 
-(def (gitops-replay-receipt expected selector input-digest report-digest)
+(def (gitops-replay-receipt (expected :~ object?) (selector : :string)
+                            (input-digest : :string) (report-digest : :string))
   (observation-receipt (replay-fields expected selector input-digest report-digest)))
 
-(def (observation-receipt fields)
+(def (observation-receipt (fields :~ list?))
   (let (record (make-hash-table))
     (for-each (lambda (field) (hash-put! record (car field) (cdr field))) fields)
     (json-value record)))
 
 ;; The Runtime owns these facts and keeps them in its machine receipt.
-(def (commit-check-fields execution)
+(def (commit-check-fields (execution :~ object?))
   (append (observation-fields (.get execution observation) (.get execution producer))
           (list (cons "METHOD" (.get execution method))
                 (cons "SOURCE_SHA256" (.get execution input-digest))
                 (cons "REPORT_SHA256" (.get execution report-digest)))))
 
-(def (gitops-commit-check-receipt execution)
+(def (gitops-commit-check-receipt (execution :~ object?))
   (observation-receipt (commit-check-fields execution)))
 
 (def (json-value value)
   (call-with-output-string (lambda (port) (write-json port value))))
 
-(def (write-description title body)
+(def (write-description (title : :string) (body : :string))
   (string-append title "\n\n" body "\n"))
 
-(def (narration-line? text)
-  (and (string? text) (<= 1 (string-length text) 8192)
-       (not (char-whitespace? (string-ref text 0)))
-       (not (char-whitespace? (string-ref text (- (string-length text) 1))))
-       (andmap (lambda (ch) (not (control-character? ch))) (string->list text))
-       (andmap (lambda (field) (not (string-contains text field)))
-               '("AITIA-Draft:" "AITIA-Evidence:" "NASA-Source-Lock:" "JJ-Cut:" "sha256:"))))
+(def (narration-line? text) => :boolean
+  (if (and (string? text) (<= 1 (string-length text) 8192)
+           (not (char-whitespace? (string-ref text 0)))
+           (not (char-whitespace? (string-ref text (- (string-length text) 1))))
+           (andmap (lambda (ch) (not (control-character? ch))) (string->list text))
+           (andmap (lambda (field) (not (string-contains text field)))
+                   '("AITIA-Draft:" "AITIA-Evidence:" "NASA-Source-Lock:" "JJ-Cut:" "sha256:")))
+    #t #f))
 
-(def (narration-section heading expected proposed (label (lambda (id) id)))
+(def (narration-section (heading : :string) (expected :~ list?) proposed
+                        (label : :procedure := (lambda (id) id)))
   ;; Match the current assessment exactly. The proposal explains the rows;
   ;; it cannot invent, suppress or duplicate a row.
   (and (list? proposed) (= (length expected) (length proposed))
@@ -326,10 +333,10 @@
                             (string-append "\n\n- " (label id) ": " (cadr (assoc id proposed))))
                           (cdr ordered))))))))
 
-(def (clause-obligations clauses kind)
+(def (clause-obligations (clauses :~ list?) (kind : :string))
   (map cdr (filter (lambda (row) (equal? (car row) kind)) clauses)))
 
-(def (render-narration title narration clauses model)
+(def (render-narration (title : :string) (narration :~ object?) (clauses :~ list?) model)
   (let* ((passed (clause-obligations clauses "AITIA_SUPPORT"))
          (failed (clause-obligations clauses "AITIA_COUNTEREXAMPLE"))
          (evidence (narration-section "Evidence" (delete-duplicates/hash (append passed failed))
@@ -358,11 +365,11 @@
 
 ;; The reviewed description carries the narration. Exact cut and execution
 ;; bindings remain in the Runtime receipt and the JJ operation.
-(def (control-character? ch)
+(def (control-character? (ch : :char)) => :boolean
   (let (code (char->integer ch))
-    (or (< code 32) (<= 127 code 159))))
+    (if (or (< code 32) (<= 127 code 159)) #t #f)))
 
-(def (assess-commit-draft policy cut candidates)
+(def (assess-commit-draft (policy :~ object?) (cut :~ object?) (candidates :~ list?))
   (let* ((checks (.get policy checks))
          (requirements (map car checks))
          (accepted
@@ -401,7 +408,7 @@
     ("AITIA_OPEN_OBLIGATION" . open)
     ("AITIA_REOPENED" . reopened)))
 
-(def (draft-context policy cut assessment-value)
+(def (draft-context (policy :~ object?) (cut :~ object?) (assessment-value :~ object?))
   (let* ((rows (append-map
                 (lambda (relation)
                   (map (lambda (value) (cons (car relation) value))
@@ -427,7 +434,7 @@
                                 (list->vector (map (lambda (row) (vector (car row) (cdr row))) rows))))))))
     context-digest))
 
-(def (draft-clauses assessment-value)
+(def (draft-clauses (assessment-value :~ object?))
   (append-map
    (lambda (relation)
      (map (lambda (obligation) (cons (car relation) obligation))
@@ -437,7 +444,8 @@
                   (.ref assessment-value (cdr relation)))))))
    draft-relations))
 
-(def (gitops-commit-draft-requirements policy cut candidates)
+(def (gitops-commit-draft-requirements (policy :~ object?) (cut :~ object?)
+                                        (candidates :~ list?))
   (let-values (((assessment-value rejected unique?) (assess-commit-draft policy cut candidates)))
     (.o context: (draft-context policy cut assessment-value)
         clauses: (draft-clauses assessment-value)
@@ -445,7 +453,7 @@
 
 (def gitops-nasa-draft-requirements gitops-commit-draft-requirements)
 
-(def (draft-org-matches? source clauses)
+(def (draft-org-matches? (source : :string) (clauses :~ list?)) => :boolean
   (let* ((graph (org-source-element-graph source))
          (reserved '("AITIA_CONTEXT" "SOURCE_SHA256" "REPORT_SHA256"
                      "NASA_SOURCE_LOCK" "NASA-SOURCE-LOCK" "JJ_CUT"))
@@ -482,25 +490,28 @@
                            fields)
                           '()))
                       records)))
-    (and (not (ormap (lambda (record) (member (org-source-element-field record "key") reserved))
-                     properties))
-         ;; Every clause property must be accounted for by a review headline.
-         (= (length clause-properties) (length references))
-         (= (length references) (length clauses))
-         (andmap (lambda (ref) (member ref clauses)) references)
-         ;; The assertions count properties over the whole document. Their
-         ;; query has no relationship to an intermediate ancestor.
-         (let* ((view (make-org-element-graph-view
-                       (cons (find (lambda (record) (= (id-of record) 0)) records)
-                             clause-properties)
-                       id-of (lambda (record) (and (not (= (id-of record) 0)) 0))
-                       kind-of org-source-element-field))
-                (results (org-contract-evaluate-definition definition view 0)))
-           (and (= (length results) (length clauses))
-                (andmap org-contract-result-passed? results))))))
+    (if (and (not (ormap (lambda (record) (member (org-source-element-field record "key") reserved))
+                         properties))
+             ;; Every clause property must be accounted for by a review headline.
+             (= (length clause-properties) (length references))
+             (= (length references) (length clauses))
+             (andmap (lambda (ref) (member ref clauses)) references)
+             ;; The assertions count properties over the whole document. Their
+             ;; query has no relationship to an intermediate ancestor.
+             (let* ((view (make-org-element-graph-view
+                           (cons (find (lambda (record) (= (id-of record) 0)) records)
+                                 clause-properties)
+                           id-of (lambda (record) (and (not (= (id-of record) 0)) 0))
+                           kind-of org-source-element-field))
+                    (results (org-contract-evaluate-definition definition view 0)))
+               (and (= (length results) (length clauses))
+                    (andmap org-contract-result-passed? results))))
+      #t #f)))
 
-(def (gitops-commit-description policy cut candidates title narration draft-org context
-                                preview?: (preview? #f))
+(def (gitops-commit-description (policy :~ object?) (cut :~ object?) (candidates :~ list?)
+                                title (narration :~ object?) (draft-org : :string)
+                                (context : :string)
+                                preview?: (preview? : :boolean := #f))
   (unless (gitops-commit-title? title)
     (error "Invalid commit narration"))
   (let-values (((assessment-value rejected unique?) (assess-commit-draft policy cut candidates)))

@@ -14,7 +14,7 @@
 (def arguments (cddr (command-line)))
 (def root (if (pair? arguments) (car arguments) "."))
 
-(def (read-source path)
+(def (read-source (path : :string))
   (call-with-input-file (path-expand path root) read-all-as-string))
 
 (def lock

@@ -67,15 +67,19 @@
         workflow-domain-profile?
         NonEmptyString)
 
-(def (tagged-object? value expected-kind)
-  (and (object? value)
-       (.slot? value 'kind)
-       (eq? (.ref value 'kind) expected-kind)))
+(def (tagged-object? value (expected-kind : :symbol)) => :boolean
+  (if (and (object? value)
+           (.slot? value 'kind)
+           (eq? (.ref value 'kind) expected-kind))
+    #t
+    #f))
 
-(def (workflow-domain-profile? value)
-  (and (object? value)
-       (.slot? value 'aitia-workflow-domain?)
-       (.ref value 'aitia-workflow-domain?)))
+(def (workflow-domain-profile? value) => :boolean
+  (if (and (object? value)
+           (.slot? value 'aitia-workflow-domain?)
+           (.ref value 'aitia-workflow-domain?))
+    #t
+    #f))
 
 (define-type (WorkflowDomainProfileType @ Type.)
   .element?: workflow-domain-profile?)

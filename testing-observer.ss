@@ -19,7 +19,7 @@
         run-observed-module-tests
         lambda-aitia-selected-test-files)
 
-(def (emit phase test-path)
+(def (emit (phase : :symbol) test-path)
   (display "[lambda-aitia-testing] phase=")
   (display phase)
   (display " test=")
@@ -27,7 +27,7 @@
   (newline)
   (force-output))
 
-(def (emit-selection test-path file-count)
+(def (emit-selection test-path (file-count : :fixnum))
   (display "[lambda-aitia-testing] phase=selection-complete test=")
   (display test-path)
   (display " fileCount=")
@@ -35,7 +35,7 @@
   (newline)
   (force-output))
 
-(def (lambda-aitia-selected-test-files test-path)
+(def (lambda-aitia-selected-test-files (test-path : :string))
   (let* ((normalized-test-path (string-trim-prefix "./" test-path))
          (test-files
         (if (and (string-suffix? ".ss" normalized-test-path)
@@ -72,7 +72,7 @@
       (error "no Lambda Aitia test files selected" test-path))
     test-files))
 
-(def (run-observed-files label test-files)
+(def (run-observed-files label (test-files :~ list?))
   (emit-selection label (length test-files))
   (if (and (equal? label "t/yanxu/modules/sdlc")
            (every (lambda (path) (string-prefix? "./t/yanxu/modules/sdlc/" path)) test-files))
@@ -81,7 +81,7 @@
        testing (lambda-aitia-sdlc-unit-test-order testing test-files)))
     (testing-interface-run-test-files! +lambda-aitia-testing-interface+ test-files)))
 
-(def (run-observed-test test-path)
+(def (run-observed-test (test-path : :string))
   (emit 'native-test-process-start test-path)
   (run-observed-files test-path (lambda-aitia-selected-test-files test-path))
   (emit 'native-test-process-complete test-path))

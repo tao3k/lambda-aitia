@@ -7,7 +7,7 @@
         "objects.ss")
 (export make-github-gitops-scope github-gitops-commit-policy)
 
-(def (github-gitops-commit-policy standards profile-name primary-id checks-value)
+(def (github-gitops-commit-policy standards profile-name primary-id (checks-value :~ list?))
   (let* ((standard-list (if (list? standards) standards (list standards)))
          (standard-value
           (find (lambda (std) (equal? profile-name (.get std identity)))

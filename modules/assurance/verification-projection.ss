@@ -15,15 +15,16 @@
 
 (export assurance-verification-dependency-graph)
 
-(def (canonical-ids ids)
+(def (canonical-ids (ids :~ list?))
   (list-sort string<? (delete-duplicates/hash ids)))
 
-(def (obligation-node? nodes identity)
-  (let ((node
-         (find (lambda (candidate)
-                 (string=? (.ref candidate 'identity) identity))
-               nodes)))
-    (and node (assurance-obligation? node))))
+(def (obligation-node? (nodes :~ list?) (identity : :string)) => :boolean
+  (if (let ((node
+             (find (lambda (candidate)
+                     (string=? (.ref candidate 'identity) identity))
+                   nodes)))
+        (and node (assurance-obligation? node)))
+    #t #f))
 
 ;;; Returns a POO Graph and the direct prerequisite IDs for each planned
 ;;; obligation. A prerequisite outside the affected set remains visible to

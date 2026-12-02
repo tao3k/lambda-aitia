@@ -17,22 +17,24 @@
         make-sdlc-design-contract-digester
         sdlc-design-replacement-review)
 
-(def (text-list? values)
-  (and (list? values) (every sdlc-text? values)
-       (= (length values) (length (delete-duplicates/hash values)))))
-(def (nonempty-text-list? values)
-  (and (text-list? values) (pair? values)))
-(def (identified-list? values predicate)
-  (and (list? values) (every predicate values)
-       (let (ids (map (lambda (value) (.ref value 'identity)) values))
-         (= (length ids) (length (delete-duplicates/hash ids))))))
-(def (clause-list? kind)
-  (lambda (values)
-    (and (identified-list? values sdlc-design-clause?)
-         (every (lambda (value) (eq? (.ref value 'kind) kind)) values))))
-(def (variation-list? values)
-  (identified-list? values sdlc-design-variation?))
-(def (slot name predicate)
+(def (text-list? input-values) => :boolean
+  (if (and (list? input-values) (every sdlc-text? input-values)
+           (= (length input-values) (length (delete-duplicates/hash input-values))))
+    #t #f))
+(def (nonempty-text-list? input-values) => :boolean
+  (if (and (text-list? input-values) (pair? input-values)) #t #f))
+(def (identified-list? input-values (predicate : :procedure)) => :boolean
+  (if (and (list? input-values) (every predicate input-values)
+           (let (ids (map (lambda (value) (.ref value 'identity)) input-values))
+             (= (length ids) (length (delete-duplicates/hash ids)))))
+    #t #f))
+(def (clause-list? (kind : :symbol))
+  (lambda (input-values)
+    (and (identified-list? input-values sdlc-design-clause?)
+         (every (lambda (value) (eq? (.ref value 'kind) kind)) input-values))))
+(def (variation-list? input-values) => :boolean
+  (identified-list? input-values sdlc-design-variation?))
+(def (slot (name : :symbol) (predicate : :procedure))
   (sdlc-record-field name type-predicate: predicate))
 
 (def SdlcDesignClause
@@ -58,22 +60,23 @@
           (slot 'guarantees (clause-list? 'guarantee))
           (slot 'variations variation-list?))))
 
-(def (sdlc-design-clause? value)
-  (sdlc-record? SdlcDesignClause value))
-(def (sdlc-design-variation? value)
-  (sdlc-record? SdlcDesignVariation value))
-(def (sdlc-design-contract? value)
-  (and (sdlc-record? SdlcDesignContract value)
-       (pair? (.ref value 'responsibilities))
-       (pair? (.ref value 'guarantees))
-       (let (guarantees (map (lambda (clause) (.ref clause 'identity))
-                            (.ref value 'guarantees)))
-         (every (lambda (variation)
-                  (every (lambda (id) (member id guarantees))
-                         (.ref variation 'affects-guarantees)))
-                (.ref value 'variations)))))
+(def (sdlc-design-clause? value) => :boolean
+  (if (sdlc-record? SdlcDesignClause value) #t #f))
+(def (sdlc-design-variation? value) => :boolean
+  (if (sdlc-record? SdlcDesignVariation value) #t #f))
+(def (sdlc-design-contract? value) => :boolean
+  (if (and (sdlc-record? SdlcDesignContract value)
+           (pair? (.ref value 'responsibilities))
+           (pair? (.ref value 'guarantees))
+           (let (guarantees (map (lambda (clause) (.ref clause 'identity))
+                                (.ref value 'guarantees)))
+             (every (lambda (variation)
+                      (every (lambda (id) (member id guarantees))
+                             (.ref variation 'affects-guarantees)))
+                    (.ref value 'variations))))
+    #t #f))
 
-(def (design-clause kind-value id revision-value statement-value)
+(def (design-clause (kind-value : :symbol) id revision-value statement-value)
   (validate
    SdlcDesignClause
    (.o (:: @ (.ref SdlcDesignClause 'proto))
@@ -105,18 +108,18 @@
       (error "design contract lacks a responsibility or guarantee, or a variation references an undeclared guarantee" id))
     value))
 
-(def (ordered-ids values)
-  (list-sort string<? (delete-duplicates/hash values)))
-(def (clause-key value)
+(def (ordered-ids (input-values :~ list?))
+  (list-sort string<? (delete-duplicates/hash input-values)))
+(def (clause-key value) => :list
   (list (.ref value 'identity) (.ref value 'revision)
         (.ref value 'kind) (.ref value 'statement)))
-(def (variation-key value)
+(def (variation-key value) => :list
   (list (.ref value 'identity) (.ref value 'revision)
         (ordered-ids (.ref value 'affects-guarantees))))
-(def (ordered-keys values key)
+(def (ordered-keys (input-values :~ list?) (key : :procedure))
   (list-sort (lambda (left right) (string<? (car left) (car right)))
-             (map key values)))
-(def (contract-body value)
+             (map key input-values)))
+(def (contract-body value) => :list
   (list (.ref value 'decision)
         (ordered-ids (.ref value 'responsibilities))
         (ordered-ids (.ref value 'owned-state))
@@ -124,14 +127,15 @@
         (ordered-keys (.ref value 'assumptions) clause-key)
         (ordered-keys (.ref value 'guarantees) clause-key)
         (ordered-keys (.ref value 'variations) variation-key)))
-(def ((make-sdlc-design-contract-digester digest) value)
-  (unless (sdlc-design-contract? value)
-    (error "invalid design contract for digest"))
-  (digest
-   (list 'lambda-aitia.sdlc-design-contract
-         (.ref value 'identity) (.ref value 'revision)
-         (contract-body value))))
-(def (changed-ids old-values new-values key)
+(def (make-sdlc-design-contract-digester (digest : :procedure))
+  (lambda (value)
+    (unless (sdlc-design-contract? value)
+      (error "invalid design contract for digest"))
+    (digest
+     (list 'lambda-aitia.sdlc-design-contract
+           (.ref value 'identity) (.ref value 'revision)
+           (contract-body value)))))
+(def (changed-ids (old-values :~ list?) (new-values :~ list?) (key : :procedure))
   (ordered-ids
    (append
     (map (lambda (value) (.ref value 'identity))
@@ -140,16 +144,16 @@
     (map (lambda (value) (.ref value 'identity))
          (filter (lambda (value) (not (member (key value) (map key old-values))))
                  new-values)))))
-(def (subset? left right)
-  (every (lambda (value) (member value right)) left))
-(def (clause-subset? left right)
+(def (subset? (left :~ list?) (right :~ list?)) => :boolean
+  (if (every (lambda (value) (member value right)) left) #t #f))
+(def (clause-subset? (left :~ list?) (right :~ list?)) => :boolean
   (subset? (map clause-key left) (map clause-key right)))
-(def (variation-affected values ids)
+(def (variation-affected (input-values :~ list?) (ids :~ list?))
   (concatenate
    (map (lambda (variation)
           (if (member (.ref variation 'identity) ids)
             (.ref variation 'affects-guarantees) '()))
-        values)))
+        input-values)))
 
 ;;; Exact clause equality is the only declaration-level entailment admitted:
 ;;; old assumptions must cover every new assumption, while new guarantees

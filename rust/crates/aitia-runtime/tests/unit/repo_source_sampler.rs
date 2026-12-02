@@ -14,6 +14,8 @@ fn classifies_supported_production_and_test_paths() {
     assert!(is_excluded_non_production_path("python/sglang/test/foo.py"));
     assert!(is_excluded_non_production_path("src/test_helper.py"));
     assert!(is_excluded_non_production_path("vendor/pkg/a.go"));
-    assert!(!is_excluded_non_production_path("python/sglang/runtime/bounded_cache.py"));
+    assert!(!is_excluded_non_production_path(
+        "python/sglang/runtime/bounded_cache.py"
+    ));
     assert!(!is_excluded_non_production_path("crates/cli/src/escape.rs"));
 }

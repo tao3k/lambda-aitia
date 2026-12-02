@@ -24,17 +24,18 @@
     auto-generated-code? nasa-class-d-payload? communications-capable?
     flight-qualification-tools? loaded-behavior-inputs? embedded-reused-component?
     joint-audit? health-medical?))
-(def (slots value names) (map (lambda (name) (.ref value name)) names))
-(def (bound? value project)
-  (equal? (slots value '(subject revision scope)) (slots project '(subject revision scope))))
-(def (sha256? value)
-  (and (string? value) (= (string-length value) 64)
-       (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value))))
+(def (slots value (names :~ list?)) => :list (map (lambda (name) (.ref value name)) names))
+(def (bound? value project) => :boolean
+  (if (equal? (slots value '(subject revision scope)) (slots project '(subject revision scope))) #t #f))
+(def (sha256? value) => :boolean
+  (if (and (string? value) (= (string-length value) 64)
+           (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value)))
+    #t #f))
 (def (nasa-verifiable-evidence evidence digest-value)
   (unless (and (sdlc-criterion-evidence? evidence) (sha256? digest-value))
     (error "verifiable NASA evidence requires a SHA-256 artifact digest"))
   (.o (:: @ evidence) artifact-digest: digest-value))
-(def (request project purpose-value facts-value)
+(def (request project (purpose-value : :symbol) facts-value)
   (validate SdlcVerificationRequest
     (.o (:: @ (.ref SdlcVerificationRequest 'proto))
         subject: (.ref project 'subject) revision: (.ref project 'revision) scope: (.ref project 'scope)
@@ -89,10 +90,10 @@
         (write (list 'nasa-verification (.ref value 'purpose)
                      (slots value '(subject revision scope)) payload
                      (slots (.get Nasa7150_2D source-digests) '(chapter2 chapter3 chapter4 chapter5 chapter6 appendix-c))) port)))))
-(def (nasa-verification-adapter id operation)
+(def (nasa-verification-adapter (id : :string) (operation : :procedure))
   (yuanxu-verification-adapter id operation request-snapshot))
-(def (verified? admission value)
-  (yuanxu-verification-admission-valid? admission value))
+(def (verified? admission value) => :boolean
+  (if (yuanxu-verification-admission-valid? admission value) #t #f))
 (def (nasa-stage-gate policy project class-value context evidence adapter receipts now
                          tailorings: (tailoring-values '()) inventories: (inventory-values '()))
   (unless (and (sdlc-stage-policy? policy) (list? receipts) (list? tailoring-values)
@@ -178,7 +179,7 @@
         structured-reviews: structured-values
         reported-failures: failed
         admitted?: (eq? status-value 'stage-admitted) release-authorized?: #f)))
-(def (make-state project stage-value)
+(def (make-state project (stage-value : :string))
   (validate SdlcLifecycleState
     (.o (:: @ (.ref SdlcLifecycleState 'proto))
         subject: (.ref project 'subject) revision: (.ref project 'revision) scope: (.ref project 'scope)

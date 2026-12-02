@@ -48,7 +48,7 @@
 
 (def +aitia-decision-schema+ "lambda-aitia.gitops-decision")
 
-(def (json-check make-check object repository revision)
+(def (json-check (make-check : :procedure) (object :~ hash-table?) (repository : :string) (revision : :string))
   (make-check
    (json-symbol object "name")
    (hash-ref object "repository" repository)
@@ -57,7 +57,7 @@
    standard-edition: (hash-get object "standardEdition")
    source-lock-digest: (hash-get object "sourceLockDigest")))
 
-(def (aitia-sdlc-flow-graph-payload payload)
+(def (aitia-sdlc-flow-graph-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((request (read-aitia-json payload))
          (lifecycle-id (json-required request "lifecycle-id"))
@@ -106,7 +106,7 @@
          (releaseAuthorized #f)
          (runtimeExecuted #f))))
 
-(def (aitia-gitops-evaluate-payload payload)
+(def (aitia-gitops-evaluate-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((object (read-aitia-json payload))
          (repository (json-required object "repository"))
@@ -126,13 +126,13 @@
      ((.get gitops evaluate)
       (.get lambda-aitia.init.exports scenarios github-gitops scenario) change checks))))
 
-(def (org-contract-integer object field minimum maximum)
+(def (org-contract-integer (object :~ hash-table?) (field : :string) (minimum :~ exact-integer?) (maximum :~ exact-integer?))
   (let (value (json-required object field))
     (unless (and (exact-integer? value) (<= minimum value maximum))
       (error "invalid Org contract integer" field))
     value))
 
-(def (org-contract-text object field required?)
+(def (org-contract-text (object :~ hash-table?) (field : :string) (required? : :boolean))
   (let (value (json-required object field))
     (unless (and (string? value)
                  (or (not required?) (> (string-length value) 0))
@@ -140,7 +140,7 @@
       (error "invalid Org contract text" field))
     value))
 
-(def (org-contract-operator input)
+(def (org-contract-operator (input :~ hash-table?))
   (let (operator (org-contract-text input "expectation" #t))
     (cond
      ((string=? operator "exactly") 'exactly)
@@ -148,7 +148,7 @@
      ((string=? operator "at-most") 'at-most)
      (else (error "invalid Org contract expectation")))))
 
-(def (org-contract-record row)
+(def (org-contract-record (row :~ hash-table?))
   (let* ((id (org-contract-integer row "id" 0 #x7fffffffffffffff))
          (parent-id (org-contract-integer row "parentId" -1 #x7fffffffffffffff))
          (kind (org-contract-text row "kind" #t))
@@ -157,7 +157,7 @@
     (.o (id := id) parent: (and (>= parent-id 0) parent-id)
         (kind := kind) (field-name := field-name) (field-value := field-value))))
 
-(def (aitia-org-contract-evaluate-payload payload)
+(def (aitia-org-contract-evaluate-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (rows (json-list input "rows"))
@@ -185,13 +185,13 @@
       (json->string (hash (matchedCount (org-contract-result-matched-count result))
                           (passed (org-contract-result-passed? result)))))))
 
-(def (select-project-commit-policy selection)
+(def (select-project-commit-policy (selection :~ hash-table?))
   ((.get lambda-aitia.init.exports scenarios github-gitops commit-policy)
    (hash-ref selection 'profile) (hash-ref selection 'primary)
    (map (lambda (row) (list (hash-ref row 'requirement) (hash-ref row 'method)))
         (vector->list (hash-ref selection 'checks)))))
 
-(def (project-commit-policy-projection selection policy)
+(def (project-commit-policy-projection (selection :~ hash-table?) policy)
   (let (standard (.get policy standard))
     (hash (project (hash-ref selection 'project))
           (profile (hash-ref selection 'profile))
@@ -226,7 +226,7 @@
 
 (def +compiled-project-declaration-resolver+ (compiled-project-declaration-resolver .o))
 
-(def (resolve-recorded-project-config scope sources)
+(def (resolve-recorded-project-config scope (sources :~ hash-table?))
   (let ((declaration (hash-get sources "declaration"))
         (manifest (hash-get sources "manifest")))
     (+compiled-project-declaration-resolver+
@@ -237,7 +237,7 @@
         ((string? manifest) ((.get scope decode) manifest))
         (else (error "no recorded project configuration")))))))
 
-(def (project-replay-plan service)
+(def (project-replay-plan (service :~ hash-table?))
   (let* ((profile-name (hash-ref service 'profile))
          (profile ((.get lambda-aitia.init.exports modules assurance replay-profile) profile-name))
          (configured-paths (hash-get service 'paths))
@@ -261,7 +261,7 @@
             (paths paths)
             (cases cases)))))
 
-(def (aitia-project-config-validate-payload payload)
+(def (aitia-project-config-validate-payload (payload : :string))
   (let* ((scope (.get lambda-aitia.init.exports modules project-config))
          (effective (resolve-recorded-project-config scope (read-aitia-json payload))))
     (if effective
@@ -284,13 +284,13 @@
                                    (void)))))))
         (cons #f "false"))))
 
-(def (read-agent-packet text provider-request?)
+(def (read-agent-packet (text : :string) provider-request?)
   (let (packet (read-aitia-json text))
     (if provider-request?
         (and (hash-table? packet) (hash-get packet "input"))
         packet)))
 
-(def (aitia-agent-input-check-payload payload)
+(def (aitia-agent-input-check-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (source (read-aitia-json (json-required input "source")))
@@ -299,7 +299,7 @@
          (check (.get lambda-aitia.init.exports modules assurance agent-input-corresponds?)))
     (if (check source projected) "true" "false")))
 
-(def (aitia-agent-input-assess-payload payload)
+(def (aitia-agent-input-assess-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (assess (.get lambda-aitia.init.exports modules assurance assess-agent-input-delivery))
@@ -316,7 +316,7 @@
                                (read-agent-packet text (hash-get input "providerRequest"))))))
     (json->string (support-fields assessment))))
 
-(def (aitia-pytest-assess-payload payload)
+(def (aitia-pytest-assess-payload (payload : :string))
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (project-id (json-required input "project"))
@@ -342,7 +342,7 @@
                       ((.get gitops assess-replay-observation)
                        current (or generated (json-required input "source")) observation
                        selector input-digest report-digest))))
-    (def (rows key)
+    (def (rows (key : :symbol))
       (list->vector (map list->vector (.ref result key))))
     (if result
         (let* ((frozen (hash-get input "frozenSource"))
@@ -409,7 +409,7 @@
         ((.get +linked-context-state+ set-owner!) created)
         created)))
 
-(def (linked-context-restore! command)
+(def (linked-context-restore! (command :~ hash-table?))
   (when ((.get +linked-context-state+ owner))
     (error "Cannot restore over a live Context owner"))
   (let ((checkpoint (read-aitia-json (json-required command "checkpoint")))
@@ -423,7 +423,7 @@
       ((.get +linked-context-state+ set-owner!) owner)
       "null")))
 
-(def (linked-context-command provider owner operation command)
+(def (linked-context-command provider owner operation (command :~ hash-table?))
   (cond
    ((equal? operation "publish")
     ((.get provider context-query-source!)

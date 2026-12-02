@@ -12,17 +12,17 @@
 (export nasa-requirement-criteria nasa-criterion-evidence nasa-assess-project
         nasa-tailoring-requirements nasa-safety-component nasa-safety-review)
 
-(def (row-digest row)
+(def (row-digest (row :~ object?))
   (.ref (.get Nasa7150_2D source-digests)
         (string->symbol (string-append "chapter" (substring (.ref row 'section) 0 1)))))
-(def (nasa-requirement-criteria id)
+(def (nasa-requirement-criteria (id : :string)) => :list
   (let* ((row (nasa-requirement-by-id id)) (parts (.ref row 'source-parts)))
     (map (lambda (part index)
            (.o identity: (string-append id "/p" (number->string (+ index 1)))
                requirement: id text: part source-url: (.ref row 'source-url)
                source-digest: (row-digest row)))
          parts (iota (length parts)))))
-(def (nasa-criterion-evidence id project requirement-id criterion-id producer-value outcome-value)
+(def (nasa-criterion-evidence id project (requirement-id : :string) criterion-id producer-value outcome-value)
   (unless (sdlc-project? project) (error "invalid NASA evidence project"))
   (unless (member criterion-id (map (lambda (c) (.ref c 'identity)) (nasa-requirement-criteria requirement-id)))
     (error "unknown NASA criterion" requirement-id criterion-id))
@@ -33,19 +33,19 @@
         standard: "nasa/sdlc/npr-7150.2" requirement: requirement-id criterion: criterion-id
         source-digest: (row-digest (nasa-requirement-by-id requirement-id))
         producer: producer-value outcome: outcome-value)))
-(def (unique-ids? values)
-  (let (ids (map (lambda (v) (.ref v 'identity)) values))
-    (= (length ids) (length (delete-duplicates/hash ids)))))
-(def (bound? value project)
-  (every (lambda (key) (equal? (.ref value key) (.ref project key))) '(subject revision scope)))
-(def (row-activity row)
+(def (unique-ids? (input-values :~ list?)) => :boolean
+  (let (ids (map (lambda (v) (.ref v 'identity)) input-values))
+    (if (= (length ids) (length (delete-duplicates/hash ids))) #t #f)))
+(def (bound? value project) => :boolean
+  (if (every (lambda (key) (equal? (.ref value key) (.ref project key))) '(subject revision scope)) #t #f))
+(def (row-activity (row :~ object?))
   (let (section (.ref row 'section))
     (cond ((equal? (substring section 0 1) "2") 'institutional)
           ((equal? (substring section 0 1) "3") 'management)
           ((equal? (substring section 0 1) "5") 'support)
           (else (list-ref '(requirements architecture design implementation verification operations)
                           (- (string->number (substring section 2 3)) 1))))))
-(def (assess-one row class-value project context evidence (applicability-override #f))
+(def (assess-one (row :~ object?) (class-value : :symbol) project (context :~ object?) (evidence :~ list?) (applicability-override #f))
   (let* ((id (.ref row 'identity))
          (applicability-value (or applicability-override (nasa-applicability id class-value context)))
          (app-status (.ref applicability-value 'status))
@@ -90,7 +90,7 @@
         (error "invalid assessment requirement selection"))
       (map nasa-requirement-by-id requirements))
     (.get Nasa7150_2D requirements)))
-(def (nasa-assess-project class-value project context evidence requirements: (requirements #f))
+(def (nasa-assess-project (class-value : :symbol) project context evidence requirements: (requirements #f))
   (validate-review-inputs project context evidence)
   (let* ((rows (map (lambda (row) (assess-one row class-value project context evidence)) (assessment-rows requirements)))
          (pending-values (filter (lambda (r) (not (memq (.ref r 'status) '(evidence-present not-invoked)))) rows)))
@@ -100,7 +100,7 @@
         release-authorized?: #f compliance: 'not-evaluated authority: 'not-verified)))
 
 ;;; Appendix C routing plus Chapter 2. Context facts describe scope, not approval.
-(def (nasa-tailoring-requirements id class-value context)
+(def (nasa-tailoring-requirements (id : :string) (class-value : :symbol) context)
   (unless (object? context) (error "invalid tailoring context"))
   (let* ((row (nasa-requirement-by-id id))
          (invocation-value (nasa-matrix-invocation id class-value))
@@ -150,7 +150,7 @@
         release-authorized?: #f compliance: 'not-evaluated)))
 
 (export nasa-tailoring-packet nasa-authority-attestation nasa-tailoring-review)
-(def (nasa-tailoring-packet id project requirement-id rationale-value risk-value mitigations-value acceptance-value archive-value)
+(def (nasa-tailoring-packet id project (requirement-id : :string) rationale-value risk-value mitigations-value acceptance-value archive-value)
   (unless (sdlc-project? project) (error "invalid tailoring project"))
   (nasa-requirement-by-id requirement-id)
   (validate SdlcTailoringPacket
@@ -167,7 +167,7 @@
         standard: (.ref packet 'standard) requirement: (.ref packet 'requirement)
         request: (.ref packet 'identity) authority: authority-value signer: signer-value
         record: record-value decision: decision-value)))
-(def (nasa-tailoring-review project class-value context packet attestations)
+(def (nasa-tailoring-review project (class-value : :symbol) context packet attestations)
   (unless (and (sdlc-project? project) (sdlc-tailoring-packet? packet)
                (bound? packet project) (equal? (.ref packet 'standard) "nasa/sdlc/npr-7150.2")
                (list? attestations) (every sdlc-authority-attestation? attestations)
@@ -205,7 +205,7 @@
 (export nasa-assess-institution)
 ;;; Center/Agency source obligations have their own review scope, so project
 ;;; reports do not silently discharge duties belonging to institutional owners.
-(def (nasa-assess-institution class-value snapshot context evidence requirements: (requirements #f))
+(def (nasa-assess-institution (class-value : :symbol) snapshot context evidence requirements: (requirements #f))
   (validate-review-inputs snapshot context evidence)
   (unless (memq class-value '(a b c d e f)) (error "invalid NASA software class"))
   (let* ((institutional (filter (lambda (r) (not (.slot? r 'class-matrix))) (assessment-rows requirements)))

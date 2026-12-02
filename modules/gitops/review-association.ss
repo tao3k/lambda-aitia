@@ -7,25 +7,27 @@
         (only-in :gerbil-ascent/program/api gerbil-ascent-evaluate-program))
 (export gitops-commit-review-association)
 
-(def (current-check-inventory? checks observation)
-  (and (list? checks)
-       (match observation
-         ([_ _ _ _ _ _ head _]
-          (and (andmap (lambda (row)
-                         (match row
-                           ([revision id state conclusion]
-                            (and (equal? revision head) (exact-integer? id) (> id 0)
-                                 (string? state) (string? conclusion)))
-                           (else #f)))
-                       checks)
-               (= (length checks)
-                  (length (delete-duplicates/hash (map cadr checks))))))
-         (else #f))))
+(def (current-check-inventory? checks observation) => :boolean
+  (if (and (list? checks)
+           (match observation
+             ([_ _ _ _ _ _ head _]
+              (and (andmap (lambda (row)
+                             (match row
+                               ([revision id state conclusion]
+                                (and (equal? revision head) (exact-integer? id) (> id 0)
+                                     (string? state) (string? conclusion)))
+                               (else #f)))
+                           checks)
+                   (= (length checks)
+                      (length (delete-duplicates/hash (map cadr checks))))))
+             (else #f)))
+    #t #f))
 
 ;; JJ supplies the reachable bookmark candidates at the current cut. The
 ;; provider target belongs to the observed PR, not to the project config.
 ;; An ancestor establishes association only, never evidence for the candidate.
-(def (gitops-commit-review-association status observation absence bookmarks candidate (checks #f))
+(def (gitops-commit-review-association status observation absence (bookmarks :~ list?)
+                                       (candidate : :string) (checks #f))
   (let* ((current-checks (and (current-check-inventory? checks observation) checks))
          (observed (if observation (list observation) '()))
          (absences (if absence (list absence) '()))

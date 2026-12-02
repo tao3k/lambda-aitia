@@ -13,7 +13,7 @@
                    (Config AssuranceConfig)))
 (export jj-recorded-evidence-test)
 
-(def (check-recorded-support cuts before rewritten advanced)
+(def (check-recorded-support (cuts :~ hash-table?) before rewritten advanced)
   (let* ((runs (hash-ref cuts "runs"))
          (source-bytes (list->u8vector (hash-ref cuts "source")))
          (source-digest (source-lock-payload-digest source-bytes))

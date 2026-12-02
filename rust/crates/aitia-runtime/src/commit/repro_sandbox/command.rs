@@ -140,8 +140,8 @@ pub(super) fn classify_concurrency_oracle(argv: &[String]) -> ConcurrencyOracleM
             repeat_count = Some(n);
         }
     }
-    let has_c_sanitizer = is_c_test_runner(bin)
-        && argv.iter().any(|t| t.starts_with("-fsanitize="));
+    let has_c_sanitizer =
+        is_c_test_runner(bin) && argv.iter().any(|t| t.starts_with("-fsanitize="));
     let race_detector_enabled = has_go_race || has_rust_loom_shuttle || has_c_sanitizer;
     let kind = if has_go_race {
         "go-race"
@@ -389,8 +389,13 @@ pub(super) fn run_bounded_sandbox_cmd(
         compile_argv.push("-o".to_owned());
         compile_argv.push(bin_path.to_string_lossy().into_owned());
         let started = Instant::now();
-        let compile_out =
-            run_bounded_sandbox_cmd_inner(&compile_argv, cwd, timeout, Some(build_dir.path()), &[])?;
+        let compile_out = run_bounded_sandbox_cmd_inner(
+            &compile_argv,
+            cwd,
+            timeout,
+            Some(build_dir.path()),
+            &[],
+        )?;
         if compile_out.timed_out || compile_out.exit_code != Some(0) {
             return Ok(compile_out);
         }

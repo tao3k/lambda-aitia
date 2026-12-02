@@ -202,6 +202,7 @@ jobs:
             fi
             git -C "$pkg_dir" fetch --no-tags origin "$rev"
             git -C "$pkg_dir" checkout --detach "$rev"
+            git -C "$pkg_dir" submodule update --init --recursive
             test -f "$pkg_dir/gerbil.pkg"
             timeout --signal=TERM --kill-after=5s 1200s gerbil pkg build "$pkg"
           done

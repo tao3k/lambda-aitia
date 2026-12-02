@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .o .get .ref)
+(import (only-in :clan/poo/object .o .get .ref object?)
         (only-in :clan/poo/type element?)
         (only-in :gerbil/core string-prefix?)
         (only-in :std/list/list append-map delete-duplicates/hash)
@@ -29,7 +29,7 @@
 
 ;; Host observations and Agent proposals enter through different arguments.
 ;; A proposal cannot supply a source document, source cut, or affected path.
-(def (engineering-source-graph text)
+(def (engineering-source-graph (text : :string))
   ;; Orgize rejects duplicate properties before constructing a graph. This
   ;; source cannot support a reference; unrelated evaluator errors propagate.
   (with-catch
@@ -56,7 +56,7 @@
       (lambda (record) (and (not (= (id-of record) 0)) 0))
       kind-of org-source-element-field)))
 
-(def (admitted-source-elements graph references)
+(def (admitted-source-elements graph (references :~ list?))
   (let* ((elements (delete-duplicates/hash (map caddr references)))
          (one (make-org-contract-expectation 'exactly 1))
          (assertions
@@ -88,48 +88,54 @@
               (org-element-graph-records graph))
     owners))
 
-(def (identifier? value)
-  (and (string? value) (<= 1 (string-length value) 48)
-       (let (first (string-ref value 0))
-         (or (char-alphabetic? first) (char-numeric? first)))
-       (andmap (lambda (ch) (or (char-alphabetic? ch) (char-numeric? ch)
-                               (memv ch '(#\- #\_ #\.))))
-               (string->list value))))
+(def (identifier? value) => :boolean
+  (if (and (string? value) (<= 1 (string-length value) 48)
+           (let (first (string-ref value 0))
+             (or (char-alphabetic? first) (char-numeric? first)))
+           (andmap (lambda (ch) (or (char-alphabetic? ch) (char-numeric? ch)
+                                   (memv ch '(#\- #\_ #\.))))
+                   (string->list value)))
+    #t #f))
 
-(def (gitops-commit-title? value)
-  (and (string? value) (<= 1 (string-length value) 72)
-       (not (char-whitespace? (string-ref value 0)))
-       (not (char-whitespace? (string-ref value (- (string-length value) 1))))
-       (not (string-prefix? "SWE-" value))
-       (andmap (lambda (ch) (let (code (char->integer ch))
-                             (not (or (< code 32) (<= 127 code 159)))))
-               (string->list value))))
+(def (gitops-commit-title? value) => :boolean
+  (if (and (string? value) (<= 1 (string-length value) 72)
+           (not (char-whitespace? (string-ref value 0)))
+           (not (char-whitespace? (string-ref value (- (string-length value) 1))))
+           (not (string-prefix? "SWE-" value))
+           (andmap (lambda (ch) (let (code (char->integer ch))
+                                 (not (or (< code 32) (<= 127 code 159)))))
+                   (string->list value)))
+    #t #f))
 
-(def (render-commit-title naming proposal)
+(def (render-commit-title (naming :~ object?) (proposal :~ object?))
   (let ((conv (gitops-resolve-commit-convention naming)))
     (unless conv (error "unknown commit convention"))
     ((.get conv .render-title) naming proposal)))
 
-(def (summary? value)
-  (and (string? value) (positive? (string-length value))
-       (not (char-whitespace? (string-ref value 0)))
-       (ormap char-alphabetic? (string->list value))))
+(def (summary? value) => :boolean
+  (if (and (string? value) (positive? (string-length value))
+           (not (char-whitespace? (string-ref value 0)))
+           (ormap char-alphabetic? (string->list value)))
+    #t #f))
 
-(def (reasoning? value)
-  (and (string? value) (<= 1 (string-length value) 8192)
-       (ormap (lambda (ch) (not (char-whitespace? ch))) (string->list value))
-       (andmap (lambda (ch)
-                 (let (code (char->integer ch))
-                   (or (char=? ch #\newline) (not (or (< code 32) (<= 127 code 159))))))
-               (string->list value))))
+(def (reasoning? value) => :boolean
+  (if (and (string? value) (<= 1 (string-length value) 8192)
+           (ormap (lambda (ch) (not (char-whitespace? ch))) (string->list value))
+           (andmap (lambda (ch)
+                     (let (code (char->integer ch))
+                       (or (char=? ch #\newline) (not (or (< code 32) (<= 127 code 159))))))
+                   (string->list value)))
+    #t #f))
 
-(def (within? prefix path)
-  (or (equal? prefix path)
-      (string-prefix? (string-append prefix "/") path)))
+(def (within? (prefix : :string) (path : :string)) => :boolean
+  (if (or (equal? prefix path)
+          (string-prefix? (string-append prefix "/") path))
+    #t #f))
 
-(def (same-cut? left right)
-  (andmap (lambda (key) (equal? (.ref left key) (.ref right key)))
-          '(project workspace change operation commit tree parents)))
+(def (same-cut? (left :~ object?) (right :~ object?)) => :boolean
+  (if (andmap (lambda (key) (equal? (.ref left key) (.ref right key)))
+              '(project workspace change operation commit tree parents))
+    #t #f))
 
 ;;; Pre-admitted modular ASCENT engine built once from 3 checked
 ;;; `relational-fragment`s (zero arbitrary host lambdas, strict stratification,
@@ -312,7 +318,7 @@
 ;; Project references name actual ORG Elements. NASA clauses and PR numbers
 ;; are not engineering identities. The Host reads only configured references
 ;; from the recorded JJ tree; the Scheme projection verifies their elements.
-(def (gitops-commit-semantics naming cut sources paths proposals)
+(def (gitops-commit-semantics naming cut sources (paths :~ list?) proposals)
   (unless (and (element? GitOpsCommitNaming naming)
                (element? GitOpsCommitCut cut)
                (element? GitOpsCommitSources sources)
@@ -341,7 +347,7 @@
                         (let (path (cadr row))
                           (hash-put! by-path path (cons row (hash-ref by-path path '())))))
                       references)
-            (def (owners path)
+            (def (owners (path : :string))
               (unless (hash-key? admitted path)
                 (hash-put! admitted path
                   (match (hash-ref observations-by-path path '())

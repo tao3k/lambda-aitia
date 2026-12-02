@@ -23,7 +23,7 @@
 (def +nasa-7150-2d-source-ref+
   "https://nodis3.gsfc.nasa.gov/displayDir.cfm?Internal_ID=N_PR_7150_002D_")
 
-(def (nasa-source identity-value file-value page-value section-value)
+(def (nasa-source (identity-value : :string) (file-value : :string) (page-value : :string) (section-value : :symbol))
   (.o (:: @ SourceReference.)
       identity: identity-value
       path: (string-append "modules/sdlc/standards/sources/" file-value)

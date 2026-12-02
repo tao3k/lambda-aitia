@@ -21,7 +21,7 @@
                                  host executable endpoint artifact snapshot deliver
                                  journal: journal provider-reader: provider-reader))
 
-(def (digest digit) (string-append "sha256:" (make-string 64 digit)))
+(def (digest (digit : :char)) (string-append "sha256:" (make-string 64 digit)))
 (def schema
   "{\"\":{\"entityTypes\":{\"User\":{},\"Job\":{}},\"actions\":{\"release\":{\"appliesTo\":{\"principalTypes\":[\"User\"],\"resourceTypes\":[\"Job\"],\"context\":{\"type\":\"Record\",\"attributes\":{\"approved\":{\"type\":\"Boolean\"}}}}}}}}")
 
@@ -38,7 +38,7 @@
    (list (agentic-ai-lab-cedar-runtime-capability "Action::\"release\"" 1
            source-admission-required?: #t))))
 
-(def (call-with-cedar-host run)
+(def (call-with-cedar-host (run : :procedure))
   (call-with-temporary-directory "aitia-cedar"
     (lambda (root)
       (let* ((issuer (getenv "AITIA_CEDAR_ISSUER"))
@@ -57,7 +57,7 @@
             (check-equal? (process-status server) 0))
           (lambda () (close-port server)))))))
 
-(def (exercise-durable-delivery database effect provider-receipt operation-id confirmed phase)
+(def (exercise-durable-delivery (database : :string) (effect : :string) (provider-receipt : :string) (operation-id : :string) (confirmed : :string) (phase : :symbol))
   (call-with-cedar-host
    (lambda (issuer artifact endpoint ignored)
      (let ((journal (journal-open database))
@@ -157,7 +157,7 @@
                  (lambda () (.call delivery .close! delivery))))))
          (lambda () (journal-close! journal)))))))
 
-(def (make-cedar-restart-suite database effect provider-receipt operation-id confirmed)
+(def (make-cedar-restart-suite (database : :string) (effect : :string) (provider-receipt : :string) (operation-id : :string) (confirmed : :string))
   (test-suite "Cedar recovery in a fresh process"
     (test-case "refuse resend and reconcile the stored operation"
       (exercise-durable-delivery database effect provider-receipt operation-id confirmed 'restart))))

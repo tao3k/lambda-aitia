@@ -12,26 +12,27 @@
         :std/list/list)
 (export nasa-safety-inventory nasa-trace-inventory nasa-structured-requirement?
         nasa-inventory-for? nasa-inventory-snapshot nasa-structured-review)
-(def (bound? value project)
-  (every (lambda (s) (equal? (.ref value s) (.ref project s))) '(subject revision scope)))
+(def (bound? value project) => :boolean
+  (if (every (lambda (s) (equal? (.ref value s) (.ref project s))) '(subject revision scope)) #t #f))
 (def (base class id project digest-value complete-value)
   (unless (sdlc-project? project) (error "invalid inventory project"))
   (.o (:: @ (.ref class 'proto)) identity: id
       subject: (.ref project 'subject) revision: (.ref project 'revision) scope: (.ref project 'scope)
       artifact-digest: digest-value complete?: complete-value))
-(def (nasa-safety-inventory id project digest-value components-value complete?: (complete-value #t))
+(def (nasa-safety-inventory id project digest-value components-value complete?: (complete-value : :boolean := #t))
   (validate SdlcSafetyInventory
     (.o (:: @ (base SdlcSafetyInventory id project digest-value complete-value)) components: components-value)))
-(def (nasa-trace-inventory id project digest-value nodes-value edges-value complete?: (complete-value #t))
+(def (nasa-trace-inventory id project digest-value nodes-value edges-value complete?: (complete-value : :boolean := #t))
   (validate SdlcTraceInventory
     (.o (:: @ (base SdlcTraceInventory id project digest-value complete-value)) nodes: nodes-value edges: edges-value)))
-(def (nasa-structured-requirement? id)
-  (and (member id '("SWE-052" "SWE-219" "SWE-220")) #t))
-(def (nasa-inventory-for? inventory id)
-  (if (equal? id "SWE-052") (sdlc-trace-inventory? inventory)
-      (and (member id '("SWE-219" "SWE-220")) (sdlc-safety-inventory? inventory) #t)))
-(def (project-slots value names) (map (lambda (name) (.ref value name)) names))
-(def (nasa-inventory-snapshot inventory)
+(def (nasa-structured-requirement? id) => :boolean
+  (if (member id '("SWE-052" "SWE-219" "SWE-220")) #t #f))
+(def (nasa-inventory-for? inventory id) => :boolean
+  (if (equal? id "SWE-052")
+    (if (sdlc-trace-inventory? inventory) #t #f)
+    (if (and (member id '("SWE-219" "SWE-220")) (sdlc-safety-inventory? inventory)) #t #f)))
+(def (project-slots value (names :~ list?)) => :list (map (lambda (name) (.ref value name)) names))
+(def (nasa-inventory-snapshot inventory) => :list
   (unless (or (sdlc-safety-inventory? inventory) (sdlc-trace-inventory? inventory))
     (error "invalid NASA inventory"))
   (list (project-slots inventory '(identity subject revision scope artifact-digest complete?))

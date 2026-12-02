@@ -32,13 +32,14 @@
 
 (export workflow-plan-protocol-step)
 
-(def (opt-ref obj key default)
+(def (opt-ref obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
 
 (def (build-agent-repair-tasks
-      holes semantics naming repair-round decayed-obligations preserved-supported)
+      (holes :~ list?) semantics naming (repair-round : :fixnum)
+      (decayed-obligations :~ list?) (preserved-supported :~ list?))
   (let ((allowed-scopes (if naming (map (lambda (s) (.get s name)) (.get naming scopes)) '()))
         (allowed-refs (if naming (map (lambda (r) (.get r identity)) (.get naming references)) '()))
         (allowed-types (if naming (.get naming types) '()))
@@ -65,7 +66,8 @@
          holes)))
 
 (def (missing-host-frames
-      receipts directory requested-paths model-check-enabled? include-pr? python-check)
+      receipts (directory : :string) (requested-paths :~ list?)
+      (model-check-enabled? : :boolean) (include-pr? : :boolean) python-check)
   (let ((has-jj-cut? (and (object? receipts) (opt-ref receipts 'jj-observe-cut #f) #t))
         (has-sysml-scopes? (and (object? receipts)
                                 (.slot? receipts 'sysml-project-scopes)
@@ -103,23 +105,26 @@
                                  (paths := (opt-ref python-check 'paths '()))))))
        '()))))
 
-(def (pr-route-mismatch? pr-receipt push-target)
+(def (pr-route-mismatch? pr-receipt push-target) => :boolean
   (let* ((pr (and push-target
                   (hash-table? pr-receipt)
                   (let ((v (or (hash-get pr-receipt "pullRequest")
                                (let ((p (hash-get pr-receipt "provider")))
                                  (and (hash-table? p) (hash-get p "pullRequest"))))))
                     (and (hash-table? v) v)))))
-    (and pr
-         (let ((pr-remote (hash-get pr "remote"))
-               (pr-source (hash-get pr "source"))
-               (target-remote (.ref push-target 'remote))
-               (target-bookmark (.ref push-target 'bookmark)))
-           (or (and (string? pr-remote) (not (equal? pr-remote target-remote)))
-               (and (string? pr-source) (not (equal? pr-source target-bookmark))))))))
+    (if (and pr
+             (let ((pr-remote (hash-get pr "remote"))
+                   (pr-source (hash-get pr "source"))
+                   (target-remote (.ref push-target 'remote))
+                   (target-bookmark (.ref push-target 'bookmark)))
+               (or (and (string? pr-remote) (not (equal? pr-remote target-remote)))
+                   (and (string? pr-source) (not (equal? pr-source target-bookmark))))))
+      #t
+      #f)))
 
 (def (fenced-effect-frames
-      state directory commit-id fenced-spec prepare-receipt apply-receipt push-target push-receipt)
+      (state : :symbol) (directory : :string) (commit-id : :string)
+      fenced-spec prepare-receipt apply-receipt push-target push-receipt)
   (cond
    ((not (eq? state 'need-fenced-frames))
     '())
@@ -176,12 +181,15 @@
               (payload := (.o (directory := directory)
                               (commit := commit-id))))))))
 
-(def (python-check-passed? python-receipt)
-  (and (hash-table? python-receipt)
-       (equal? (hash-get python-receipt "verdict") "passed")
-       (and (hash-get python-receipt "sourceUnchanged") #t)))
+(def (python-check-passed? python-receipt) => :boolean
+  (if (and (hash-table? python-receipt)
+           (equal? (hash-get python-receipt "verdict") "passed")
+           (hash-get python-receipt "sourceUnchanged"))
+    #t
+    #f))
 
-(def (build-python-check-repair-task python-receipt repair-round preserved-supported)
+(def (build-python-check-repair-task
+      python-receipt (repair-round : :fixnum) (preserved-supported :~ list?))
   (let ((verdict (or (and (hash-table? python-receipt) (hash-get python-receipt "verdict"))
                      "invalid-receipt")))
     (list (.o (kind := 'lambda-aitia.workflow.repair-task.v1)
@@ -202,8 +210,11 @@
               (action-authorized? := #f)))))
 
 (def (classify-protocol-state
-      unsat blocked holes approval-live? apply-receipt push-target push-receipt
-      route-mismatch? python-failed? choice-sol proposal-res repair-round max-repair-rounds)
+      (unsat :~ list?) (blocked :~ list?) (holes :~ list?)
+      (approval-live? : :boolean) apply-receipt push-target push-receipt
+      (route-mismatch? : :boolean) (python-failed? : :boolean)
+      (choice-sol :~ object?) proposal-res
+      (repair-round : :fixnum) (max-repair-rounds : :fixnum))
   (cond
    (python-failed?
     (if (>= repair-round max-repair-rounds)
@@ -236,20 +247,20 @@
    (else
     (values 'need-human-decision #f))))
 
-(def (handoff-for-state state)
+(def (handoff-for-state (state : :symbol)) => :symbol
   (case state
     ((quiescent) 'none)
     ((need-fenced-frames) 'host-fenced-effect)
     ((need-agent-synthesis) 'agent-synthesis)
     (else 'human-decision)))
 
-(def (gap-for-state state)
+(def (gap-for-state (state : :symbol)) => :symbol
   (case state
     ((quiescent need-fenced-frames) 'none)
     ((need-agent-synthesis) 'model-check-gap)
     (else 'requirement-gap)))
 
-(def (plan-sdlc-lifecycle-step ctx)
+(def (plan-sdlc-lifecycle-step (ctx :~ object?))
   (let* ((case-id (opt-ref ctx 'case-id 'aitia/case/sdlc-lifecycle))
          (profile (opt-ref ctx 'profile "lambda-aitia/sdlc"))
          (change-id (opt-ref ctx 'change-id "change:sdlc-default"))

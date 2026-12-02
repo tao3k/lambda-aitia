@@ -68,7 +68,7 @@
         workflow-session-append-evidence!
         workflow-session-retract-evidence!)
 
-(def (opt-ref obj key default)
+(def (opt-ref obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
@@ -79,25 +79,25 @@
    ((string? value) (string->symbol value))
    (else (error "expected symbol or string for Finite-Choice scalar" value))))
 
-(def (normalize-symbol-list values)
-  (delete-duplicates/hash (map as-symbol values)))
+(def (normalize-symbol-list (vals :~ list?))
+  (delete-duplicates/hash (map as-symbol vals)))
 
-(def (first-choice-value rows)
+(def (first-choice-value (rows :~ list?))
   (and (pair? rows) (pair? (car rows)) (pair? (cdar rows))
        (cadar rows)))
 
-(def (first-derivation-kind provenance-steps)
+(def (first-derivation-kind (provenance-steps :~ list?))
   (and (pair? provenance-steps) (pair? (car provenance-steps))
        (caar provenance-steps)))
 
 ;;; Stage 2: Native Lean-verified Finite-Choice solver over Stage 1 GitOps
 ;;; stratified semantics + bounded Agent/LLM open offers + hard exclusions.
 (def (workflow-solve-gitops-choices
-      semantics cut
-      approval-live?: (approval-live? #f)
-      candidate-offers: (candidate-offers '())
-      forbidden-scopes: (forbidden-scopes '())
-      state-budget: (state-budget 32))
+      (semantics :~ object?) (cut :~ object?)
+      approval-live?: (approval-live? : :boolean := #f)
+      candidate-offers: (candidate-offers :~ list? := '())
+      forbidden-scopes: (forbidden-scopes :~ list? := '())
+      state-budget: (state-budget : :fixnum := 32))
   (let* ((commit-id (.get cut commit))
          (cut-sym (string->symbol (string-append "cut:" commit-id)))
          (affected-syms
@@ -235,13 +235,13 @@
 ;;; refutations, and human release gates.
 (def (workflow-solve-sdlc-choices
       change-id
-      design-alternatives
-      verified?: (verified? #f)
-      retirement-clear?: (retirement-clear? #t)
-      approval-live?: (approval-live? #f)
-      refuted-designs: (refuted-designs '())
+      (design-alternatives :~ list?)
+      verified?: (verified? : :boolean := #f)
+      retirement-clear?: (retirement-clear? : :boolean := #t)
+      approval-live?: (approval-live? : :boolean := #f)
+      refuted-designs: (refuted-designs :~ list? := '())
       required-design: (required-design #f)
-      state-budget: (state-budget 32))
+      state-budget: (state-budget : :fixnum := 32))
   (let* ((change-sym (as-symbol change-id))
          (alt-syms (normalize-symbol-list design-alternatives))
          (refuted-syms (normalize-symbol-list refuted-designs))
@@ -330,7 +330,7 @@
         (open-rows := (if (and verified? retirement-clear?) '() (list (list 'sdlc 'verification-or-retirement-open))))
         (action-authorized? := #f))))
 
-(def (world->hypothesis world unscoped open-rows)
+(def (world->hypothesis (world :~ object?) (unscoped :~ list?) (open-rows :~ list?))
   (let ((sdec (.get world scope-decision))
         (ddec (.get world dispatch-decision))
         (widx (.get world world-index)))
@@ -390,20 +390,22 @@
 ;;;     FunFlow `flow?` Arrow entries (`workflow-choice-arrow-entry`) — zero FencedEffect.
 ;;;   - `fenced-tail` isolates all `FencedEffect.` tasks behind the multi-world
 ;;;     and human-approval safety fence.
-(def (choice-arrow-entry? value)
-  (and (object? value)
-       (.slot? value 'arrow)
-       (flow? (.ref value 'arrow))
-       (.slot? value 'input)))
+(def (choice-arrow-entry? value) => :boolean
+  (if (and (object? value)
+           (.slot? value 'arrow)
+           (flow? (.ref value 'arrow))
+           (.slot? value 'input))
+    #t
+    #f))
 
 (def (workflow-choice-arrow-entry
       arrow input
       task-id: (task-id #f)
-      obligation-id: (obligation-id "workflow.arrow-probe")
+      obligation-id: (obligation-id : :string := "workflow.arrow-probe")
       produces-evidence-id: (produces-evidence-id #f)
-      required-evidence-ids: (required-evidence-ids '())
-      read-footprint: (read-footprint '())
-      write-footprint: (write-footprint '())
+      required-evidence-ids: (required-evidence-ids :~ list? := '())
+      read-footprint: (read-footprint :~ list? := '())
+      write-footprint: (write-footprint :~ list? := '())
       effect-class: (effect-class 'pure-cas))
   (unless (flow? arrow)
     (error "workflow-choice-arrow-entry expects a native FunFlow flow? Arrow" arrow))
@@ -423,7 +425,7 @@
       (write-footprint := write-footprint)
       (effect-class := effect-class)))
 
-(def (normalize-choice-entry label entry)
+(def (normalize-choice-entry (label : :string) entry)
   (cond
    ((deterministic-task-node? entry)
     (when (eq? (opt-ref entry 'effect-class 'pure-cas) 'fenced-effect)
@@ -450,7 +452,7 @@
    (else
     (error (string-append label " expects typed DeterministicTaskNode or ChoiceArrowEntry objects") entry))))
 
-(def (normalize-non-fenced-tasks! label value)
+(def (normalize-non-fenced-tasks! (label : :string) value)
   (let ((entries (cond
                   ((list? value) value)
                   ((or (deterministic-task-node? value) (choice-arrow-entry? value)) (list value))
@@ -486,7 +488,7 @@
 ;;;   and `dispatch-decision == 'fenced-apply`.
 (def (workflow-execute-choice-worlds
       choice-solution runner plan
-      approval-live?: (approval-live? #f))
+      approval-live?: (approval-live? : :boolean := #f))
   (validate ChoiceSolutionType choice-solution)
   (validate GovernedRunnerType runner)
   (validate ChoiceFlowPlanType plan)
@@ -667,7 +669,7 @@
 ;;;   - `'irreducible-competition`: >1 worlds with no further refutations
 ;;;   - `'unsatisfiable`: all worlds pruned by closed contradictions (fail-closed)
 ;;;   - `'plan-rejected` / `'budget-exhausted`: fail-closed safety stops
-(def (extract-round-verdicts exec-receipt)
+(def (extract-round-verdicts (exec-receipt :~ object?))
   (let loop ((ws (.get exec-receipt worlds)) (verdicts '()))
     (if (null? ws)
       (reverse verdicts)
@@ -697,9 +699,9 @@
 
 (def (workflow-converge-choice-worlds
       solve-fn runner plan
-      max-rounds: (max-rounds 4)
-      approval-live?: (approval-live? #f)
-      initial-refuted: (initial-refuted '()))
+      max-rounds: (max-rounds : :fixnum := 4)
+      approval-live?: (approval-live? : :boolean := #f)
+      initial-refuted: (initial-refuted :~ list? := '()))
   (unless (procedure? solve-fn)
     (error "workflow-converge-choice-worlds expects a solve-fn procedure" solve-fn))
   (validate GovernedRunnerType runner)
@@ -814,9 +816,9 @@
         (action-authorized? := #f))))
 
 (def (workflow-open-obligation-session
-      obligations deps required-evidence
-      live-evidence: (live-evidence '())
-      active-defeaters: (active-defeaters '()))
+      (obligations :~ list?) (deps :~ list?) (required-evidence :~ list?)
+      live-evidence: (live-evidence :~ list? := '())
+      active-defeaters: (active-defeaters :~ list? := '()))
   (let* ((ob-rows (map (lambda (o) (list (as-symbol o))) obligations))
          (dep-rows (map (lambda (p) (list (as-symbol (car p)) (as-symbol (cdr p)))) deps))
          (req-rows (map (lambda (p) (list (as-symbol (car p)) (as-symbol (cdr p)))) required-evidence))
@@ -866,7 +868,7 @@
       (relational-program-append-source! session 'live_evidence (list sym)))
     (session-result->snapshot (relational-program-session-run session))))
 
-(def (workflow-session-retract-evidence! ob-session retracted-ids)
+(def (workflow-session-retract-evidence! ob-session (retracted-ids :~ list?))
   (validate ObligationSessionType ob-session)
   (let* ((drop-syms (normalize-symbol-list retracted-ids))
          (live-box (.ref ob-session 'live-evidence-box))

@@ -17,7 +17,7 @@
 (def +sdlc-flow-stages+
   '(change invalidate plan verify admit decide authorize effect))
 
-(def (sdlc-flow-node-id lifecycle-id stage)
+(def (sdlc-flow-node-id (lifecycle-id : :string) (stage : :symbol))
   (string->symbol
    (string-append lifecycle-id "/" (symbol->string stage))))
 
@@ -61,11 +61,12 @@
 
 (import :std/list/list)
 (export sdlc-trace-review)
-(def (trace-bound? value project)
-  (every (lambda (slot) (equal? (.ref value slot) (.ref project slot))) '(subject revision scope)))
-(def (unique-identities? values)
-  (let ((ids (map (lambda (v) (.ref v 'identity)) values)))
-    (= (length ids) (length (delete-duplicates/hash ids)))))
+(def (trace-bound? value project) => :boolean
+  (if (every (lambda (slot) (equal? (.ref value slot) (.ref project slot))) '(subject revision scope))
+    #t #f))
+(def (unique-identities? (input-values :~ list?)) => :boolean
+  (let ((ids (map (lambda (v) (.ref v 'identity)) input-values)))
+    (if (= (length ids) (length (delete-duplicates/hash ids))) #t #f)))
 (def (sdlc-trace-review project rule nodes edges)
   (unless (and (sdlc-project? project) (sdlc-trace-rule? rule)
                (list? nodes) (every sdlc-trace-node? nodes) (unique-identities? nodes)

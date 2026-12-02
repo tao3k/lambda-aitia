@@ -17,8 +17,8 @@
                runtime-executed?: [False constant: #f])
        identity: 'formal-methods/provider))
 
-(def (aitia-formal-method-provider? value)
-  (element? FormalMethodProvider value))
+(def (aitia-formal-method-provider? value) => :boolean
+  (if (element? FormalMethodProvider value) #t #f))
 
 (def Providers
   (Record quint: [FormalMethodProvider]

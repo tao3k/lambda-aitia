@@ -30,7 +30,7 @@
   (delay (.call JsonSchemaScope compile project-config-schema)))
 
 ;; Both Scheme declarations and decoded JSON pass the same Yuanxu Contract.
-(def (resolve-project-config defaults declaration)
+(def (resolve-project-config (defaults :~ object?) declaration)
   (let* ((normalized (config-value declaration))
          (artifact (force project-config-contract))
          (validation (.call JsonSchemaScope validate artifact normalized)))

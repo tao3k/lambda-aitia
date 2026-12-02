@@ -10,26 +10,27 @@
 (export assurance-agent-input-corresponds? assurance-assess-agent-input-delivery
         assurance-agent-input-support-reader)
 
-(def (nonempty-text? value)
-  (and (string? value) (positive? (string-length value))))
+(def (nonempty-text? value) => :boolean
+  (if (and (string? value) (positive? (string-length value))) #t #f))
 
 ;; Compare JSON content by value, including structured constraint content.
-(def (json-content=? left right)
-  (cond
-   ((hash-table? left)
-    (and (hash-table? right)
-         (= (hash-length left) (hash-length right))
-         (let loop ((keys (hash-keys left)))
-           (or (null? keys)
-               (let (key (car keys))
-                 (and (hash-key? right key)
-                      (json-content=? (hash-ref left key) (hash-ref right key))
-                      (loop (cdr keys))))))))
-   ((pair? left)
-    (and (pair? right)
-         (json-content=? (car left) (car right))
-         (json-content=? (cdr left) (cdr right))))
-   (else (equal? left right))))
+(def (json-content=? left right) => :boolean
+  (if (cond
+       ((hash-table? left)
+        (and (hash-table? right)
+             (= (hash-length left) (hash-length right))
+             (let loop ((keys (hash-keys left)))
+               (or (null? keys)
+                   (let (key (car keys))
+                     (and (hash-key? right key)
+                          (json-content=? (hash-ref left key) (hash-ref right key))
+                          (loop (cdr keys))))))))
+       ((pair? left)
+        (and (pair? right)
+             (json-content=? (car left) (car right))
+             (json-content=? (cdr left) (cdr right))))
+       (else (equal? left right)))
+    #t #f))
 
 ;; Extract the ordered, policy-relevant fragment of a complete provider
 ;; history. Unpaired outputs and duplicate call identities invalidate it.
@@ -77,13 +78,16 @@
                 ((equal? kind "reasoning") (loop (cdr items) rows))
                 (else #f)))))))))
 
-(def (assurance-agent-input-corresponds? source projected)
-  (let ((expected (required-input-fragment source))
-        (actual (required-input-fragment projected)))
-    (and expected actual (json-content=? expected actual))))
+(def (assurance-agent-input-corresponds? source projected) => :boolean
+  (if (let ((expected (required-input-fragment source))
+            (actual (required-input-fragment projected)))
+        (and expected actual (json-content=? expected actual)))
+    #t #f))
 
 (def (assurance-assess-agent-input-delivery
-      project operation revision scope source source-digest packet packet-digest read-source read-packet)
+      (project : :string) (operation : :string) (revision : :string) (scope : :string)
+      source (source-digest : :string) packet (packet-digest : :string)
+      (read-source : :procedure) (read-packet : :procedure))
   ((assurance-agent-input-support-reader operation revision scope source source-digest
                                          packet packet-digest read-source read-packet
                                          subject: project)))
@@ -91,9 +95,13 @@
 ;; The caller holds the exact source and consumed packet. This operation
 ;; retains its Host and admission without exporting either capability.
 (def (assurance-agent-input-support-reader
-      operation revision scope source source-digest packet packet-digest read-source read-packet
-      subject: (subject-value packet-digest)
-      current?: (current? (lambda () #t)) clock: (clock (lambda () 0)) lease: (lease 1))
+      (operation : :string) (revision : :string) (scope : :string)
+      source (source-digest : :string) packet (packet-digest : :string)
+      (read-source : :procedure) (read-packet : :procedure)
+      subject: (subject-value : :string := packet-digest)
+      current?: (current? : :procedure := (lambda () #t))
+      clock: (clock : :procedure := (lambda () 0))
+      lease: (lease : :integer := 1))
   (let* ((owner "aitia-runtime/recorded-agent-input")
          (method "agent-input-correspondence")
          (version "1")

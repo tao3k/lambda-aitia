@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .o .cc .get)
+(import (only-in :clan/poo/object .o .cc .get object?)
         (only-in :gerbil/core string-suffix?)
         (only-in :tao3k/yuanxu/graph/types yuanxu-graph yuanxu-graph-edge yuanxu-graph-node))
 (export gitops-review-lineage)
@@ -9,10 +9,10 @@
 (def +valid-adr-statuses+ '(proposed accepted rejected deprecated superseded))
 (def +valid-adr-relations+ '(implements-rfc refines-rfc supersedes superseded-by related-to))
 
-(def (lineage-node identity payload)
+(def (lineage-node (identity : :symbol) (payload :~ object?))
   (yuanxu-graph-node identity (.o (:: @ payload) (identity := identity))))
 
-(def (index-observations rows key label)
+(def (index-observations (rows :~ list?) (key : :procedure) (label : :symbol))
   (let (index (make-hash-table))
     (for-each
      (lambda (row)
@@ -23,23 +23,25 @@
      rows)
     index))
 
-(def (observed-path row)
+(def (observed-path (row :~ hash-table?))
   (hash-ref row "path"))
 
-(def (regular-file-entry? entry)
-  (and (hash-table? entry) (equal? (hash-get entry "kind") "file")))
+(def (regular-file-entry? entry) => :boolean
+  (if (and (hash-table? entry) (equal? (hash-get entry "kind") "file")) #t #f))
 
-(def (recorded-file-entry? entry)
-  (and (regular-file-entry? entry)
-       (string? (hash-ref entry "id" #f))
-       (boolean? (hash-ref entry "executable" 'missing))))
+(def (recorded-file-entry? entry) => :boolean
+  (if (and (regular-file-entry? entry)
+           (string? (hash-ref entry "id" #f))
+           (boolean? (hash-ref entry "executable" 'missing)))
+    #t #f))
 
-(def (same-file-entry? left right)
-  (and (recorded-file-entry? right)
-       (equal? (hash-ref left "id") (hash-ref right "id"))
-       (eq? (hash-ref left "executable") (hash-ref right "executable"))))
+(def (same-file-entry? (left :~ hash-table?) right) => :boolean
+  (if (and (recorded-file-entry? right)
+           (equal? (hash-ref left "id") (hash-ref right "id"))
+           (eq? (hash-ref left "executable") (hash-ref right "executable")))
+    #t #f))
 
-(def (validate-file-observation! row changed label)
+(def (validate-file-observation! (row :~ hash-table?) (changed :~ hash-table?) (label : :symbol))
   (let* ((path (observed-path row))
          (entry (hash-ref row "entry"))
          (change (hash-get changed path)))
@@ -47,7 +49,9 @@
                  (or (not change) (same-file-entry? entry (hash-ref change "after"))))
       (error "Review lineage file disagrees with the recorded revision" label path))))
 
-(def (validate-lineage-observations! changes inputs reports missing parsed-documents policy-sources)
+(def (validate-lineage-observations! (changes :~ list?) (inputs :~ list?) (reports :~ list?)
+                                     (missing :~ list?) (parsed-documents :~ list?)
+                                     (policy-sources :~ list?))
   (let ((changed (index-observations changes observed-path 'change))
         (configured (index-observations inputs observed-path 'project-input))
         (verified (index-observations reports values 'verified-report)))
@@ -78,7 +82,7 @@
            (error "Review lineage policy source disagrees with the project input" path))))
      policy-sources)))
 
-(def (validate-adr-references! adr-references policy-paths)
+(def (validate-adr-references! (adr-references :~ list?) (policy-paths :~ list?))
   (index-observations adr-references (lambda (adr) (.get adr identity)) 'adr-reference)
   (for-each
    (lambda (adr)
@@ -94,7 +98,7 @@
                 (.get adr identity) source))))
    adr-references))
 
-(def (validate-affected-domains! affected-domains changed)
+(def (validate-affected-domains! (affected-domains :~ list?) (changed :~ list?))
   (index-observations affected-domains (lambda (row) (.get row domain)) 'affected-domain)
   (for-each
    (lambda (row)
@@ -116,10 +120,11 @@
 ;; archived reports. This projection records observed relations only.
 ;; Related ADRs (including superseded decisions) and affected domains remain
 ;; non-authoritative projections over admitted revision facts.
-(def (gitops-review-lineage revision changes inputs reports missing parsed-documents
-                            (policy-sources '()) (engineering-reference #f)
-                            adr-references: (adr-references '())
-                            affected-domains: (affected-domains '()))
+(def (gitops-review-lineage (revision : :string) (changes :~ list?) (inputs :~ list?)
+                            (reports :~ list?) (missing :~ list?) (parsed-documents :~ list?)
+                            (policy-sources :~ list? := '()) (engineering-reference #f)
+                            adr-references: (adr-references :~ list? := '())
+                            affected-domains: (affected-domains :~ list? := '()))
   (validate-lineage-observations! changes inputs reports missing parsed-documents policy-sources)
   (let* ((root (string->symbol revision))
          (path-id (lambda (path) (string->symbol (string-append revision "#path:" path))))

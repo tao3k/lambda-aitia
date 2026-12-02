@@ -64,7 +64,7 @@
 
 ;; Catalog fixtures can share imports inside their existing 2 GiB
 ;; profile. Keep the ordinary 512 MiB fixtures process-isolated.
-(def (lambda-aitia-sdlc-unit-testing-interface files)
+(def (lambda-aitia-sdlc-unit-testing-interface (files :~ list?))
   (observed-testing-interface
    (foldl
     (lambda (file testing)
@@ -76,7 +76,7 @@
 
 ;; Give the catalog batches a head start. ASP dispatches batches in input
 ;; order, so late catalog imports can otherwise overlap the last few fixtures.
-(def (lambda-aitia-sdlc-unit-test-order testing files)
+(def (lambda-aitia-sdlc-unit-test-order testing (files :~ list?))
   (let-values (((catalog ordinary)
                 (partition
                  (lambda (file)

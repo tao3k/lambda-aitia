@@ -13,7 +13,7 @@
   '("NASA-STD-8739.8" "NASA-STD-1006" "NASA-STD-7009" "NPR 7120.5"
     "NPR 8705.4" "NPR 2210.1" "NPR 2810.1" "NPR 7120.11"
     "NPR 7123.1" "CMMI" "FAR" "NFS"))
-(def (nasa-implementation-matrix)
+(def (nasa-implementation-matrix) => :list
   (map
    (lambda (row)
      (let* ((id (.ref row 'identity))

@@ -78,7 +78,10 @@ fn resolves_pinned_git_rev_and_live_worktree_hot_updates() {
 
     let blob_v1 = run_git_capture(
         &dir,
-        &["show", &format!("{rev1_oid}:catalog/engineering-library.org")],
+        &[
+            "show",
+            &format!("{rev1_oid}:catalog/engineering-library.org"),
+        ],
     )
     .expect("git show v1");
     assert!(blob_v1.contains("rev1-mod"));

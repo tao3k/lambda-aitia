@@ -9,7 +9,8 @@
         (only-in "./types.ss" workflow-domain-profile?))
 (export workflow-specialize-domain)
 
-(def (workflow-specialize-domain base domain-id max-branches: (max-branches 4))
+(def (workflow-specialize-domain base (domain-id : :symbol)
+                                 max-branches: (max-branches : :fixnum := 4))
   (unless (workflow-domain-profile? base)
     (error "invalid workflow domain profile" base))
   (.o (:: @ base)

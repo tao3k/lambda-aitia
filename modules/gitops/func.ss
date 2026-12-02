@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; -*- Gerbil -*-
-(import (only-in :clan/poo/object .get .slot?)
+(import (only-in :clan/poo/object .get .slot? object?)
         (only-in :clan/poo/mop .new .defgeneric)
         (only-in :clan/poo/type validate)
         :std/list/list
@@ -16,18 +16,22 @@
 
 (.defgeneric (gitops-profile-matches? profile change) slot: .matches?)
 
-(def ((gitops-match-change event target-ref) change)
-  (and (gitops-change? change)
-       (eq? (.get change event) event)
-       (equal? (.get change target-ref) target-ref)))
+(def (gitops-match-change (event : :symbol) (target-ref : :string))
+  (lambda (change)
+    (and (gitops-change? change)
+         (eq? (.get change event) event)
+         (equal? (.get change target-ref) target-ref))))
 
-(def (gitops-change provider event repository revision source-ref target-ref pull-request)
+(def (gitops-change (provider : :symbol) (event : :symbol) (repository : :string)
+                    (revision : :string) (source-ref : :string) (target-ref : :string)
+                    pull-request)
   (.new GitOpsChange
     provider: provider event: event repository: repository
     revision: revision source-ref: source-ref
     target-ref: target-ref pull-request: pull-request))
 
-(def (gitops-check name repository revision conclusion
+(def (gitops-check (name : :symbol) (repository : :string) (revision : :string)
+                   (conclusion : :symbol)
                    standard-edition: (standard-edition #f)
                    source-lock-digest: (source-lock-digest #f))
   (.new GitOpsCheck
@@ -36,10 +40,10 @@
     standard-edition: standard-edition
     source-lock-digest: source-lock-digest))
 
-(def (composition-gitops-profiles composition)
+(def (composition-gitops-profiles (composition :~ object?))
   (filter gitops-profile? (.get composition profiles)))
 
-(def (composition-standard-bindings composition)
+(def (composition-standard-bindings (composition :~ object?))
   (map (lambda (profile)
          (let (standards (.get profile standards))
            (unless (and (list? standards) (= (length standards) 1))
@@ -51,14 +55,15 @@
                       (eq? (.get profile role) 'standard)))
                (.get composition profiles))))
 
-(def (standard-check-current? check standard)
-  (and (.slot? standard 'edition)
-       (.slot? standard 'source-lock-digest)
-       (equal? (.get check standard-edition) (.get standard edition))
-       (equal? (.get check source-lock-digest)
-               (.get standard source-lock-digest))))
+(def (standard-check-current? (check :~ object?) (standard :~ object?)) => :boolean
+  (if (and (.slot? standard 'edition)
+           (.slot? standard 'source-lock-digest)
+           (equal? (.get check standard-edition) (.get standard edition))
+           (equal? (.get check source-lock-digest)
+                   (.get standard source-lock-digest)))
+    #t #f))
 
-(def (check-index checks)
+(def (check-index (checks :~ list?))
   (let (index (yuanxu-make-value-index))
     (for-each
      (lambda (check)
@@ -70,7 +75,8 @@
      checks)
     index))
 
-(def (gitops-profile-decision profile standard-bindings change checks)
+(def (gitops-profile-decision (profile :~ object?) (standard-bindings :~ list?)
+                              (change :~ object?) (checks :~ list?))
   (let* ((required (.get profile required-checks))
          (standards (map car standard-bindings))
          (index (check-index checks))
@@ -112,7 +118,7 @@
                            (if standard-mismatch?
                              '(standard-assessment-mismatch) '())))))))
 
-(def (gitops-unmatched-decision change)
+(def (gitops-unmatched-decision (change :~ object?))
   (validate GitOpsDecision
     (.new GitOpsDecision
       repository: (.get change repository) revision: (.get change revision)
@@ -121,7 +127,7 @@
       failed-checks: '() check-blockers: '() stale-checks: '()
       reasons: '(no-gitops-profile-matches-change))))
 
-(def (gitops-evaluate-default composition change checks)
+(def (gitops-evaluate-default (composition :~ object?) change checks)
   (validate GitOpsChange change)
   (unless (and (list? checks) (every gitops-check? checks))
     (error "invalid GitOps checks" checks))

@@ -15,7 +15,9 @@
 
 ;; The same serialized owner holds the live source lookup, private Runtime
 ;; port and configured delivery operation. Consume is the effect start fence.
-(def (assurance-open-cedar-delivery source-admission host executable endpoint artifact snapshot deliver
+(def (assurance-open-cedar-delivery (source-admission : :procedure) host
+                                   (executable : :string) (endpoint : :string)
+                                   (artifact : :string) snapshot deliver
                                    journal: (journal #f) provider-reader: (provider-reader #f))
   (unless (procedure? deliver) (error "Cedar delivery requires an effect operation"))
   (unless (or (not provider-reader) (and journal (procedure? provider-reader)))
@@ -36,7 +38,7 @@
     (def (require-owner!)
       (unless (and (eq? owner (current-thread)) (not active))
         (error "Cedar delivery requires its idle serialized owner")))
-    (def (consume-source! request proposal)
+    (def (consume-source! (request :~ object?) (proposal :~ object?))
       (when port-failure (raise port-failure))
       (with-catch
         (lambda (exception)
@@ -48,27 +50,28 @@
       (unless (and (string? operation) (> (string-length operation) 0))
         (error "Durable Cedar delivery requires a stable operation identity"))
       (string-append "aitia/cedar/" operation))
-    (def (record! key phase-value consumption-value expected (provider-evidence #f))
-      (let (event (string-append key "/" (symbol->string phase-value)))
-        (journal-receive! journal event (if provider-evidence
-                                           (list key phase-value provider-evidence)
-                                           (list key phase-value)))
-        (journal-begin! journal event)
-        (with-catch
-          (lambda (failure) (journal-abort! journal) (raise failure))
-          (lambda ()
-            (let* ((prior (journal-get journal key))
-                   (accepted (if expected
-                               (and prior (eq? (.ref prior 'phase) expected))
-                               (not prior))))
-              (when accepted
-                (let (provenance (if prior (.ref prior 'consumption) consumption-value))
-                  (journal-put! journal key
-                    (.o phase: phase-value consumption: provenance
-                        provider-observation: provider-evidence))))
-              (journal-commit! journal)
-              accepted)))))
-    (def (provider-evidence operation-value consumption observed)
+    (def (record! (key : :string) (phase-value : :symbol) consumption-value expected (provider-evidence #f)) => :boolean
+      (if (let (event (string-append key "/" (symbol->string phase-value)))
+            (journal-receive! journal event (if provider-evidence
+                                               (list key phase-value provider-evidence)
+                                               (list key phase-value)))
+            (journal-begin! journal event)
+            (with-catch
+              (lambda (failure) (journal-abort! journal) (raise failure))
+              (lambda ()
+                (let* ((prior (journal-get journal key))
+                       (accepted (if expected
+                                   (and prior (eq? (.ref prior 'phase) expected))
+                                   (not prior))))
+                  (when accepted
+                    (let (provenance (if prior (.ref prior 'consumption) consumption-value))
+                      (journal-put! journal key
+                        (.o phase: phase-value consumption: provenance
+                            provider-observation: provider-evidence))))
+                  (journal-commit! journal)
+                  accepted))))
+        #t #f))
+    (def (provider-evidence (operation-value : :string) (consumption :~ object?) observed)
       (and (object? observed)
            (andmap (lambda (slot) (.slot? observed slot))
                    '(outcome operation intent-digest payload-digest receipt-digest))
@@ -92,16 +95,17 @@
                          (evidence (provider-evidence operation consumption observation)))
                     (and evidence (record! key 'reconciled #f 'dispatching evidence)
                          (journal-get journal key)))))))
-    (def (dispatch-current? key consumption admission-digest)
-      (or (not key)
-          (and (record! key 'dispatching consumption #f)
-               (if (equal? ((cdr active)) admission-digest)
-                   #t
-                   (begin
-                     (unless (record! key 'withheld #f 'dispatching)
-                       (error "Durable Cedar withdrawal has no dispatch record"))
-                     #f)))))
-    (def (deliver-consumed request proposal receipt key)
+    (def (dispatch-current? key (consumption :~ object?) (admission-digest : :string)) => :boolean
+      (if (or (not key)
+              (and (record! key 'dispatching consumption #f)
+                   (if (equal? ((cdr active)) admission-digest)
+                       #t
+                       (begin
+                         (unless (record! key 'withheld #f 'dispatching)
+                           (error "Durable Cedar withdrawal has no dispatch record"))
+                         #f))))
+        #t #f))
+    (def (deliver-consumed (request :~ object?) (proposal :~ object?) (receipt :~ hash-table?) key)
       (hash-put! retired request #t)
       (let* ((handoff (hash-ref receipt "handoff"))
              (expected (.ref proposal 'handoff))

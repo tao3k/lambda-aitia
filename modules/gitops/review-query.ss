@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .o .get .ref)
+(import (only-in :clan/poo/object .o .get .ref object?)
         (only-in :tao3k/yuanxu/graph/types yuanxu-graph-id yuanxu-graph-nodes yuanxu-graph-node-id)
         (only-in :tao3k/agentic-ai-lab/modules/query/config AgenticAILabQueryModule.)
         (only-in :tao3k/agentic-ai-lab/modules/query/objects
@@ -11,7 +11,7 @@
                  agentic-ai-lab-query-element-space agentic-ai-lab-query-result-contract))
 (export gitops-review-query)
 
-(def (gitops-review-query graph revision)
+(def (gitops-review-query graph (revision : :string))
   (let (identity (yuanxu-graph-id graph))
     (unless (eq? identity (string->symbol revision))
       (error "Review query revision differs from the evidence graph"))
@@ -19,7 +19,7 @@
            (space (agentic-ai-lab-query-element-space identity revision ids #f))
            (select (.ref AgenticAILabQueryModule. '.select-scheme-graph))
            (project (.ref AgenticAILabQueryModule. '.project-gql)))
-      (def (execute name path projections)
+      (def (execute (name : :symbol) (path :~ object?) (projections :~ list?))
         (let* ((query (revision-query identity revision ids name path projections))
                (result (select query space graph)))
           (.o status: 'executed
@@ -64,19 +64,20 @@
                                    (file-report-path 'parsed_by)
                                    '((f path) (e method)))))))
 
-(def (revision-files relation (next-step #f))
+(def (revision-files (relation : :symbol) (next-step #f))
   (revision-step relation 'f 'FileVersion next-step))
 
-(def (revision-step relation binding label (next-step #f))
+(def (revision-step (relation : :symbol) (binding : :symbol) (label : :symbol) (next-step #f))
   (.o (:: @ GraphSyntaxStep.) (relation := relation)
       target: (.o (:: @ GraphSyntaxNode.) (binding := binding) (label := label))
       next: next-step))
 
-(def (file-report-path relation)
+(def (file-report-path (relation : :symbol))
   (revision-files 'changes
     (revision-step relation 'e 'EvidenceReport)))
 
-(def (revision-query graph-id revision ids name path columns)
+(def (revision-query (graph-id : :symbol) (revision : :string) (ids :~ list?)
+                     (name : :symbol) (path :~ object?) (columns :~ list?))
   (let (bound (length ids))
     (.o (:: @ AgenticAILabQuery.) identity: name version: "1"
         semantic-revision: revision element-space-identity: graph-id

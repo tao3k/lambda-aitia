@@ -22,7 +22,9 @@
 ;; This claim is limited to the selected Case at the exact recorded cut.
 ;; Outcome and source bytes originate at the runtime owner boundary.
 (def (assurance-assess-pytest-replay
-      project operation revision obligation-id selector source-bytes source-digest report-digest passed?)
+      (project : :string) (operation : :string) (revision : :string)
+      (obligation-id : :string) (selector : :string) source-bytes
+      (source-digest : :string) (report-digest : :string) (passed? : :boolean))
   (let* ((producer "aitia-runtime/pytest")
          (source-id "artifact/recorded-replay-source")
          (claim-id "claim/recorded-pytest-case")
@@ -119,15 +121,16 @@
                      cases)))
         (error "replay does not match the declared deployment profile" profile selector))))
 
-(def (assurance-replay-observation-matches? profile selector obligation outcome message)
-  (let* ((matched-case (require-replay-case profile selector))
-         (failure (cadddr matched-case)))
-    (and (equal? obligation (car matched-case))
-         (or (not (eq? outcome 'failed))
-             (not failure)
-             (equal? failure message)))))
+(def (assurance-replay-observation-matches? profile selector obligation outcome message) => :boolean
+  (if (let* ((matched-case (require-replay-case profile selector))
+             (failure (cadddr matched-case)))
+        (and (equal? obligation (car matched-case))
+             (or (not (eq? outcome 'failed))
+                 (not failure)
+                 (equal? failure message))))
+    #t #f))
 
-(def (assurance-assess-replay-deployment profile project-id operation revision selector)
+(def (assurance-assess-replay-deployment profile (project-id : :string) (operation : :string) (revision : :string) (selector : :string))
   (require-replay-case profile selector)
   (let* ((resolved (assurance-replay-profile profile))
          (profile-id (.get resolved identity))
@@ -162,7 +165,7 @@
                    (assurance-relation (string-append "requires/" id)
                                        'assurance 'supports id claim-id 'declared)))
                obligations)))
-    (def (snapshot-with nodes)
+    (def (snapshot-with (nodes :~ list?))
       (assurance-snapshot snapshot-id revision snapshot-id '()
                           (list (cons claim-id revision)) operation profile-id policy-digest
                           (cons claim (cons premise nodes))

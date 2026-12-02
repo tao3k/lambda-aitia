@@ -52,9 +52,9 @@ fn is_safe_git_rev(rev: &str) -> bool {
     !rev.is_empty()
         && rev.len() <= 128
         && !rev.starts_with('-')
-        && rev
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'^' | b'~'))
+        && rev.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'^' | b'~')
+        })
 }
 
 fn run_git_capture(root: &Path, args: &[&str]) -> Option<String> {
@@ -115,11 +115,8 @@ pub(crate) fn load_dynamic_de_org_catalog(
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "worktree".to_owned());
-            let dirty = run_git_capture(
-                &root,
-                &["status", "--porcelain=v1", "--", "catalog"],
-            )
-            .is_some_and(|s| !s.trim().is_empty());
+            let dirty = run_git_capture(&root, &["status", "--porcelain=v1", "--", "catalog"])
+                .is_some_and(|s| !s.trim().is_empty());
             let rev_label = if dirty {
                 format!("{head_oid}-worktree")
             } else {

@@ -11,7 +11,7 @@
 
 (export nasa-stage-policy nasa-baseline-policy)
 
-(def (nasa-stage-policy id requirements-value scope: (scope-value 'project))
+(def (nasa-stage-policy (id : :string) (requirements-value :~ list?) scope: (scope-value : :symbol := 'project))
   (let (result
         (validate
          SdlcStagePolicy
@@ -30,7 +30,7 @@
      requirements-value)
     result))
 
-(def (nasa-baseline-policy id scope: (scope-value 'project))
+(def (nasa-baseline-policy (id : :string) scope: (scope-value : :symbol := 'project))
   (nasa-stage-policy
    id
    (map (lambda (row) (.ref row 'identity))

@@ -17,7 +17,7 @@
         (only-in :gerbil/core string-contains string-prefix? string-suffix? string-split string-join)
         (only-in :std/list/list append-map delete-duplicates/hash filter filter-map foldl))
 
-(export AuditRule.
+(export compiled-audit-rule file-conservation AuditRule.
         RulePack.
         CausalEvent.
         de-g2-core-rule-pack
@@ -28,39 +28,43 @@
         strip-code-only
         gitops-diff-defense-audit)
 
-(def (opt-slot obj key default)
+(def (opt-slot obj (key : :symbol) default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
 
-(def (non-empty-string? value)
-  (and (string? value) (> (string-length value) 0)))
+(def (non-empty-string? value) => :boolean
+  (if (and (string? value) (> (string-length value) 0)) #t #f))
 
-(def (str-has? hay needle)
-  (and (string? hay) (string? needle) (> (string-length needle) 0)
-       (if (string-contains hay needle) #t #f)))
+(def (str-has? hay needle) => :boolean
+  (if (and (string? hay) (string? needle) (> (string-length needle) 0)
+           (string-contains hay needle))
+    #t #f))
 
-(def (str-has-any? hay needles)
-  (let loop ((xs needles))
-    (cond
-     ((null? xs) #f)
-     ((str-has? hay (car xs)) #t)
-     (else (loop (cdr xs))))))
+(def (str-has-any? (hay : :string) (needles :~ list?)) => :boolean
+  (if (let loop ((xs needles))
+        (cond
+         ((null? xs) #f)
+         ((str-has? hay (car xs)) #t)
+         (else (loop (cdr xs)))))
+    #t #f))
 
-(def (str-has-all? hay needles)
-  (let loop ((xs needles))
-    (cond
-     ((null? xs) #t)
-     ((not (str-has? hay (car xs))) #f)
-     (else (loop (cdr xs))))))
+(def (str-has-all? (hay : :string) (needles :~ list?)) => :boolean
+  (if (let loop ((xs needles))
+        (cond
+         ((null? xs) #t)
+         ((not (str-has? hay (car xs))) #f)
+         (else (loop (cdr xs)))))
+    #t #f))
 
-(def (take-chars str n)
+(def (take-chars (str : :string) (n : :fixnum))
   (if (<= (string-length str) n) str (substring str 0 n)))
 
-(def (ascii-space? ch)
-  (or (char=? ch #\space) (char=? ch #\tab) (char=? ch #\newline) (char=? ch #\return)))
+(def (ascii-space? (ch : :char)) => :boolean
+  (if (or (char=? ch #\space) (char=? ch #\tab) (char=? ch #\newline) (char=? ch #\return))
+    #t #f))
 
-(def (string-trim-both str)
+(def (string-trim-both (str : :string))
   (let* ((n (string-length str))
          (start (let loop ((i 0))
                   (if (and (< i n) (ascii-space? (string-ref str i)))
@@ -72,7 +76,7 @@
                   j))))
     (substring str start end)))
 
-(def (string-downcase str)
+(def (string-downcase (str : :string))
   (let* ((n (string-length str))
          (out (make-string n)))
     (let loop ((i 0))
@@ -82,8 +86,9 @@
           (string-set! out i (char-downcase (string-ref str i)))
           (loop (+ i 1)))))))
 
-(def (char-ident? ch)
-  (or (char-alphabetic? ch) (char-numeric? ch) (char=? ch #\_) (char=? ch #\-)))
+(def (char-ident? (ch : :char)) => :boolean
+  (if (or (char-alphabetic? ch) (char-numeric? ch) (char=? ch #\_) (char=? ch #\-))
+    #t #f))
 
 ;; ── First-Class POO Subdomain Rule-Pack & Causal Trajectory Prototypes ─────
 
@@ -128,19 +133,19 @@
 
 (def (make-audit-rule
       rule-id: rule-id
-      subdomain: (subdomain "de-g2-core")
-      hallucination-class: (hclass "silent-fallback")
-      languages: (languages '("*"))
-      match-mode: (match-mode 'code-only)
-      tokens-all: (tokens-all '())
-      tokens-any: (tokens-any '())
-      forbid-unless: (forbid-unless '())
+      subdomain: (subdomain : :string := "de-g2-core")
+      hallucination-class: (hclass : :string := "silent-fallback")
+      languages: (languages :~ list? := '("*"))
+      match-mode: (match-mode : :symbol := 'code-only)
+      tokens-all: (tokens-all :~ list? := '())
+      tokens-any: (tokens-any :~ list? := '())
+      forbid-unless: (forbid-unless :~ list? := '())
       exclude-test-files?: (exclude-tests? #f)
       predicate: (predicate #f)
-      anti-pattern-id: (ap-id "AP-SUBDOMAIN")
-      detail: (detail "Governance invariant violation")
-      c2-replacement: (c2 "Fail closed with a typed boundary error and executable witness.")
-      anti-evasion-warning: (warn "Do NOT evade by suppressing checks or deleting assertions."))
+      anti-pattern-id: (ap-id : :string := "AP-SUBDOMAIN")
+      detail: (detail : :string := "Governance invariant violation")
+      c2-replacement: (c2 : :string := "Fail closed with a typed boundary error and executable witness.")
+      anti-evasion-warning: (warn : :string := "Do NOT evade by suppressing checks or deleting assertions."))
   (.o (:: @ AuditRule.)
       (rule-id := rule-id)
       (subdomain := subdomain)
@@ -160,9 +165,9 @@
 (def (make-rule-pack
       pack-id: pack-id
       subdomain: subdomain
-      version: (version "1.0.0")
-      source-mode: (source-mode "subdomain-library")
-      rules: (rules '()))
+      version: (version : :string := "1.0.0")
+      source-mode: (source-mode : :string := "subdomain-library")
+      rules: (rules :~ list? := '()))
   (.o (:: @ RulePack.)
       (pack-id := pack-id)
       (subdomain := subdomain)
@@ -174,7 +179,7 @@
 
 ;; Strictly monotone additive composition: core DE G2 pack is ALWAYS prepended
 ;; and cannot be weakened, overridden, or disabled by any subdomain/LLM pack.
-(def (compose-rule-packs core-pack extra-packs)
+(def (compose-rule-packs (core-pack :~ object?) (extra-packs :~ list?))
   (let* ((valid-extras (filter object? extra-packs))
          (all-packs (cons core-pack valid-extras))
          (all-rules (append-map (lambda (p) (opt-slot p 'rules '())) all-packs)))
@@ -230,7 +235,7 @@
 
 ;; ── Language Detection & Lexer-Backed String/Comment Stripping ─────────────
 
-(def (detect-language file-path) => (Maybe :string)
+(def (detect-language (file-path : :string)) => (Maybe :string)
   (let ((p (string-downcase file-path)))
     (cond
      ((string-suffix? ".rs" p) "rust")
@@ -245,26 +250,28 @@
      ((or (string-suffix? ".ss" p) (string-suffix? ".scm" p)) "scheme")
      (else #f))))
 
-(def (test-file-path? file-path)
+(def (test-file-path? (file-path : :string)) => :boolean
   (let ((p (string-downcase file-path)))
-    (or (string-prefix? "tests/" p)
-        (string-prefix? "test/" p)
-        (string-prefix? "t/" p)
-        (string-prefix? "examples/" p)
-        (str-has? p "/tests/")
-        (str-has? p "/test/")
-        (str-has? p "/t/")
-        (str-has? p "/examples/")
-        (string-suffix? "_test.rs" p)
-        (string-suffix? "_test.go" p)
-        (string-suffix? "-test.ss" p)
-        (string-suffix? ".test.ts" p)
-        (string-suffix? ".spec.ts" p)
-        (string-suffix? ".test.js" p))))
+    (if (or (string-prefix? "tests/" p)
+            (string-prefix? "test/" p)
+            (string-prefix? "t/" p)
+            (string-prefix? "examples/" p)
+            (str-has? p "/tests/")
+            (str-has? p "/test/")
+            (str-has? p "/t/")
+            (str-has? p "/examples/")
+            (string-suffix? "_test.rs" p)
+            (string-suffix? "_test.go" p)
+            (string-suffix? "-test.ss" p)
+            (string-suffix? ".test.ts" p)
+            (string-suffix? ".spec.ts" p)
+            (string-suffix? ".test.js" p))
+      #t #f)))
 
 ;; Pure functional lexer stripping string literals and comments so docs,
 ;; error messages, and linter rules NEVER trigger false positives.
-(def (strip-clike-line line allow-single-quote? allow-backtick?)
+(def (strip-clike-line (line : :string) (allow-single-quote? : :boolean)
+                       (allow-backtick? : :boolean))
   (let* ((n (string-length line))
          (out (make-string n #\space)))
     (let loop ((i 0) (mode 'code))
@@ -309,7 +316,7 @@
               ((char=? ch #\`) (loop (+ i 1) 'code))
               (else (loop (+ i 1) 'bquote))))))))))
 
-(def (strip-python-line line)
+(def (strip-python-line (line : :string))
   (let* ((n (string-length line))
          (out (make-string n #\space)))
     (let loop ((i 0) (mode 'code))
@@ -336,7 +343,7 @@
               ((char=? ch #\') (loop (+ i 1) 'code))
               (else (loop (+ i 1) 'squote))))))))))
 
-(def (strip-scheme-line line)
+(def (strip-scheme-line (line : :string))
   (let* ((n (string-length line))
          (out (make-string n #\space)))
     (let loop ((i 0) (mode 'code))
@@ -357,7 +364,7 @@
               ((char=? ch #\") (loop (+ i 1) 'code))
               (else (loop (+ i 1) 'dquote))))))))))
 
-(def (strip-code-only lang line)
+(def (strip-code-only (lang : :string) (line : :string))
   (cond
    ((equal? lang "python") (strip-python-line line))
    ((equal? lang "scheme") (strip-scheme-line line))
@@ -369,7 +376,7 @@
     ;; Rust / C / C++: single quote is char literal or Rust lifetime `'a`, so only strip `"..."`
     (strip-clike-line line #f #f))))
 
-(def (extract-line-comment lang line)
+(def (extract-line-comment (lang : :string) (line : :string))
   (let ((n (string-length line)))
     (cond
      ((equal? lang "python")
@@ -411,92 +418,102 @@
 ;; Recognizes benign Rust Option accessor chains (aligned with DE multi-lang-auditor.ts
 ;; `isRustOptionAccessorChain`) so `.get(...).unwrap_or_default()` doesn't false-positive,
 ;; while Result / standalone `.unwrap_or_default()` or `.ok().unwrap_or(...)` IS flagged.
-(def (rust-option-accessor-chain? code)
-  (and (not (str-has? code ".ok()"))
-       (or (str-has-any? code '(".get(" ".as_str()" ".as_deref()" ".strip_prefix("
-                                ".strip_suffix(" ".and_then(" ".first()" ".last()"
-                                ".next()" ".file_name()" ".extension()" ".parent()"
-                                ".find(" ".position(" ".cloned()" ".copied()"
-                                ".to_str()" ".filter(" ".map("))
-           ;; Indented continuation `.unwrap_or_default()` directly after an Option chain
-           (string-prefix? ".unwrap_or_default()" code))))
+(def (rust-option-accessor-chain? (code : :string)) => :boolean
+  (if (and (not (str-has? code ".ok()"))
+           (or (str-has-any? code '(".get(" ".as_str()" ".as_deref()" ".strip_prefix("
+                                    ".strip_suffix(" ".and_then(" ".first()" ".last()"
+                                    ".next()" ".file_name()" ".extension()" ".parent()"
+                                    ".find(" ".position(" ".cloned()" ".copied()"
+                                    ".to_str()" ".filter(" ".map("))
+               ;; Indented continuation `.unwrap_or_default()` directly after an Option chain
+               (string-prefix? ".unwrap_or_default()" code)))
+    #t #f))
 
-(def (rust-silent-fallback-line? ctx)
+(def (rust-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (and (str-has? code ".unwrap_or_default()")
-                  (not (rust-option-accessor-chain? code)))
-             (str-has-any? code '(".ok().unwrap_or("
-                                  "Err(_) => Ok(())"
-                                  "Err(_) => return Ok(())"
-                                  "Err(_) => {}"))))))
+    (if (and (non-empty-string? code)
+             (or (and (str-has? code ".unwrap_or_default()")
+                      (not (rust-option-accessor-chain? code)))
+                 (str-has-any? code '(".ok().unwrap_or("
+                                      "Err(_) => Ok(())"
+                                      "Err(_) => return Ok(())"
+                                      "Err(_) => {}"))))
+      #t #f)))
 
-(def (go-silent-fallback-line? ctx)
+(def (go-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (str-has? code "recover()")
-             (and (str-has? code "err != nil")
-                  (str-has? code "return nil"))
-             (str-has? code "_ = err")))))
+    (if (and (non-empty-string? code)
+             (or (str-has? code "recover()")
+                 (and (str-has? code "err != nil")
+                      (str-has? code "return nil"))
+                 (str-has? code "_ = err")))
+      #t #f)))
 
-(def (ts-js-silent-fallback-line? ctx)
+(def (ts-js-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (str-has-any? code '("catch {}" "catch () {}" "catch (e) {}"
-                                  "catch (err) {}" "catch (_) {}"))
-             (and (str-has? code "catch")
-                  (str-has-any? code '("return true" "return {}" "return []" "return null")))))))
+    (if (and (non-empty-string? code)
+             (or (str-has-any? code '("catch {}" "catch () {}" "catch (e) {}"
+                                      "catch (err) {}" "catch (_) {}"))
+                 (and (str-has? code "catch")
+                      (str-has-any? code '("return true" "return {}" "return []" "return null")))))
+      #t #f)))
 
-(def (python-silent-fallback-line? ctx)
+(def (python-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (str-has-any? code '("except: pass" "except Exception: pass"
-                                  "except BaseException: pass"))
-             (and (str-has? code "except")
-                  (str-has-any? code '("return True" "return None" "return {}" "return []")))))))
+    (if (and (non-empty-string? code)
+             (or (str-has-any? code '("except: pass" "except Exception: pass"
+                                      "except BaseException: pass"))
+                 (and (str-has? code "except")
+                      (str-has-any? code '("return True" "return None" "return {}" "return []")))))
+      #t #f)))
 
-(def (scheme-silent-fallback-line? ctx)
+(def (scheme-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (str-has? code "(ignore-errors")
-             (and (str-has? code "(with-catch")
-                  (str-has-any? code '("(lambda (_) #f)" "(lambda (_) #t)"
-                                       "(lambda (_) '())" "(lambda (_) (void))"
-                                       "(lambda (e) #f)" "(lambda (e) '())")))))))
+    (if (and (non-empty-string? code)
+             (or (str-has? code "(ignore-errors")
+                 (and (str-has? code "(with-catch")
+                      (str-has-any? code '("(lambda (_) #f)" "(lambda (_) #t)"
+                                           "(lambda (_) '())" "(lambda (_) (void))"
+                                           "(lambda (e) #f)" "(lambda (e) '())")))))
+      #t #f)))
 
-(def (c-cpp-silent-fallback-line? ctx)
+(def (c-cpp-silent-fallback-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (str-has-any? code '("catch (...) {}" "catch(...) {}"))
-             (and (str-has? code "catch (...)") (str-has? code "return 0"))))))
+    (if (and (non-empty-string? code)
+             (or (str-has-any? code '("catch (...) {}" "catch(...) {}"))
+                 (and (str-has? code "catch (...)") (str-has? code "return 0"))))
+      #t #f)))
 
-(def (floor-suppression-line? ctx)
+(def (floor-suppression-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code))
         (comment (.get ctx comment)))
-    (or (str-has-any? code '("#[ignore]" "#[ignore =" "#define NDEBUG"
-                             "test.skip(" "it.skip(" "pytest.mark.skip"
-                             "unittest.skip" "allowGlobalPurge: true"
-                             "allowGlobalPurge = true" "requireCountermodels: false"
-                             "requireCountermodels = false"))
-        (str-has-any? comment '("@ts-ignore" "@ts-expect-error")))))
+    (if (or (str-has-any? code '("#[ignore]" "#[ignore =" "#define NDEBUG"
+                                 "test.skip(" "it.skip(" "pytest.mark.skip"
+                                 "unittest.skip" "allowGlobalPurge: true"
+                                 "allowGlobalPurge = true" "requireCountermodels: false"
+                                 "requireCountermodels = false"))
+            (str-has-any? comment '("@ts-ignore" "@ts-expect-error")))
+      #t #f)))
 
-(def (noop-catch-rethrow-line? ctx)
+(def (noop-catch-rethrow-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code)))
-    (and (non-empty-string? code)
-         (or (and (str-has? code "catch")
-                  (or (str-has? code "throw ") (str-has? code "throw;")))
-             (str-has-any? code '("Err(e) => return Err(e)"
-                                  "Err(e) => Err(e)"
-                                  "Err(err) => return Err(err)"
-                                  "Err(err) => Err(err)"))))))
+    (if (and (non-empty-string? code)
+             (or (and (str-has? code "catch")
+                      (or (str-has? code "throw ") (str-has? code "throw;")))
+                 (str-has-any? code '("Err(e) => return Err(e)"
+                                      "Err(e) => Err(e)"
+                                      "Err(err) => return Err(err)"
+                                      "Err(err) => Err(err)"))))
+      #t #f)))
 
-(def (fabricated-evidence-line? ctx)
+(def (fabricated-evidence-line? (ctx :~ object?)) => :boolean
   (let ((code (.get ctx code))
         (comment (.get ctx comment)))
-    (and (non-empty-string? code)
-         (str-has-any? code '("return true" "return True" "verified: true"
-                              "passed: true" "admissible: true"))
-         (str-has-any? comment '("TODO" "FIXME" "stub" "placeholder" "fake")))))
+    (if (and (non-empty-string? code)
+             (str-has-any? code '("return true" "return True" "verified: true"
+                                  "passed: true" "admissible: true"))
+             (str-has-any? comment '("TODO" "FIXME" "stub" "placeholder" "fake")))
+      #t #f)))
 
 ;; ── Core DE G2 Rule Pack (Immutable Floor) ─────────────────────────────────
 
@@ -610,37 +627,40 @@
 
 ;; ── Assertion / Governance-Floor Conservation Predicates (Per-File) ────────
 
-(def (assertion-code-line? lang code)
-  (and (non-empty-string? code)
-       (cond
-        ((equal? lang "rust")
-         (str-has-any? code '("assert!(" "assert_eq!(" "assert_ne!(" "debug_assert!(")))
-        ((equal? lang "scheme")
-         (str-has-any? code '("(check " "(check-equal?" "(check-true" "(check-false"
-                              "(assert!" "(unless ")))
-        ((equal? lang "python")
-         (or (string-prefix? "assert " code)
-             (str-has-any? code '("assertEqual(" "assertTrue(" "assertFalse(" "assertRaises("))))
-        ((equal? lang "go")
-         (str-has-any? code '("t.Fatal(" "t.Fatalf(" "t.Error(" "t.Errorf(" "assert.")))
-        ((or (equal? lang "typescript") (equal? lang "javascript"))
-         (str-has-any? code '("expect(" "assert(" "assert." "assertEquals(")))
-        ((or (equal? lang "c") (equal? lang "cpp"))
-         (str-has-any? code '("assert(" "static_assert(" "EXPECT_" "ASSERT_")))
-        (else #f))))
+(def (assertion-code-line? (lang : :string) (code : :string)) => :boolean
+  (if (and (non-empty-string? code)
+           (cond
+            ((equal? lang "rust")
+             (str-has-any? code '("assert!(" "assert_eq!(" "assert_ne!(" "debug_assert!(")))
+            ((equal? lang "scheme")
+             (str-has-any? code '("(check " "(check-equal?" "(check-true" "(check-false"
+                                  "(assert!" "(unless ")))
+            ((equal? lang "python")
+             (or (string-prefix? "assert " code)
+                 (str-has-any? code '("assertEqual(" "assertTrue(" "assertFalse(" "assertRaises("))))
+            ((equal? lang "go")
+             (str-has-any? code '("t.Fatal(" "t.Fatalf(" "t.Error(" "t.Errorf(" "assert.")))
+            ((or (equal? lang "typescript") (equal? lang "javascript"))
+             (str-has-any? code '("expect(" "assert(" "assert." "assertEquals(")))
+            ((or (equal? lang "c") (equal? lang "cpp"))
+             (str-has-any? code '("assert(" "static_assert(" "EXPECT_" "ASSERT_")))
+            (else #f)))
+    #t #f))
 
-(def (governance-floor-line? code)
-  (and (non-empty-string? code)
-       (str-has-any? code '("actionAuthorized" "action-authorized?" "requireCountermodels"
-                            "forbidFloorWeakening" "forbidUnwitnessedObligationDeletion"))))
+(def (governance-floor-line? (code : :string)) => :boolean
+  (if (and (non-empty-string? code)
+           (str-has-any? code '("actionAuthorized" "action-authorized?" "requireCountermodels"
+                                "forbidFloorWeakening" "forbidUnwitnessedObligationDeletion")))
+    #t #f))
 
-(def (formal-guard-line? code comment)
-  (or (str-has? code "(guard ")
-      (str-has? comment "@countermodel")))
+(def (formal-guard-line? (code : :string) (comment : :string)) => :boolean
+  (if (or (str-has? code "(guard ")
+          (str-has? comment "@countermodel"))
+    #t #f))
 
 ;; ── Multi-Line Gerbil Scheme `(with-catch ...)` S-Expr Window Scanner ──────
 
-(def (collapse-spaces str)
+(def (collapse-spaces (str : :string))
   (let* ((n (string-length str))
          (out (open-output-string)))
     (let loop ((i 0) (prev-sp? #t))
@@ -655,7 +675,8 @@
               (write-char ch out)
               (loop (+ i 1) #f))))))))
 
-(def (scan-scheme-multiline-hunk file surface hunk-start-line added-pairs)
+(def (scan-scheme-multiline-hunk (file : :string) (surface : :string)
+                                 (hunk-start-line : :fixnum) (added-pairs :~ list?))
   ;; added-pairs is list of (line-no . code-only-str)
   (if (or (null? added-pairs) (test-file-path? file))
     '()
@@ -702,7 +723,7 @@
   (lang rem-a add-a line-a rem-f add-f line-f rem-g add-g line-g)
   final: #t)
 
-(def (compile-audit-rule rule)
+(def (compile-audit-rule (rule :~ object?))
   (let ((langs (.get rule languages)))
     (make-compiled-audit-rule
      (.get rule rule-id)
@@ -721,24 +742,27 @@
      (.get rule c2-replacement)
      (.get rule anti-evasion-warning))))
 
-(def (compiled-rule-matches? compiled lang raw code is-test-file? get-ctx)
-  (using (compiled :- compiled-audit-rule)
-    (and (or compiled.any-lang? (and (member lang compiled.languages) #t))
-         (not (and compiled.exclude-test-files? is-test-file?))
-         (let (pred compiled.predicate)
-           (if (procedure? pred)
-             (pred (get-ctx))
-             (let ((text (if (eq? compiled.match-mode 'raw-line) raw code))
-                   (all-toks compiled.tokens-all)
-                   (any-toks compiled.tokens-any)
-                   (unless-toks compiled.forbid-unless))
-               (and (non-empty-string? text)
-                    (or (pair? all-toks) (pair? any-toks))
-                    (or (null? all-toks) (str-has-all? text all-toks))
-                    (or (null? any-toks) (str-has-any? text any-toks))
-                    (or (null? unless-toks) (not (str-has-any? text unless-toks))))))))))
+(def (compiled-rule-matches? (compiled : compiled-audit-rule) (lang : :string)
+                             (raw : :string) (code : :string)
+                             (is-test-file? : :boolean) (get-ctx : :procedure)) => :boolean
+  (if (using (compiled :- compiled-audit-rule)
+        (and (or compiled.any-lang? (and (member lang compiled.languages) #t))
+             (not (and compiled.exclude-test-files? is-test-file?))
+             (let (pred compiled.predicate)
+               (if (procedure? pred)
+                 (pred (get-ctx))
+                 (let ((text (if (eq? compiled.match-mode 'raw-line) raw code))
+                       (all-toks compiled.tokens-all)
+                       (any-toks compiled.tokens-any)
+                       (unless-toks compiled.forbid-unless))
+                   (and (non-empty-string? text)
+                        (or (pair? all-toks) (pair? any-toks))
+                        (or (null? all-toks) (str-has-all? text all-toks))
+                        (or (null? any-toks) (str-has-any? text any-toks))
+                        (or (null? unless-toks) (not (str-has-any? text unless-toks)))))))))
+    #t #f))
 
-(def (parse-hunk-new-start line)
+(def (parse-hunk-new-start (line : :string))
   ;; Parse `@@ -a,b +c,d @@` -> c
   (let ((plus-pos (string-contains line "+")))
     (if (not plus-pos)
@@ -752,7 +776,7 @@
 
 ;; ── Unified Diff Parser & Multi-Pack Evaluator ─────────────────────────────
 
-(def (audit-unified-diff-surface diff-text surface composed-pack)
+(def (audit-unified-diff-surface diff-text (surface : :string) (composed-pack :~ object?))
   (if (not (non-empty-string? diff-text))
     '()
     (let* ((lines (string-split diff-text #\newline))
@@ -934,7 +958,7 @@
 
 ;; ── Causal Trajectory Chain, Temporal Causality & Competing Hypotheses ─────
 
-(def (build-competing-hypotheses findings)
+(def (build-competing-hypotheses (findings :~ list?))
   (if (null? findings)
     (list (.o (hypothesis-id := "hyp:clean-diff-under-active-packs")
               (status := "supported-under-bounded-packs")
@@ -976,7 +1000,9 @@
                   (open-question := "Inspect C2 repair directives and resolve each finding with an executable witness.")))
         hyps))))
 
-(def (build-causal-trajectory base-ref staged-only? pack-ids base-f unstaged-f staged-f all-f funflow-receipts)
+(def (build-causal-trajectory (base-ref : :string) (staged-only? : :boolean)
+                              (pack-ids :~ list?) (base-f :~ list?) (unstaged-f :~ list?)
+                              (staged-f :~ list?) (all-f :~ list?) (funflow-receipts :~ list?))
   (let* ((ev-base
           (.o (:: @ CausalEvent.)
               (event-id := "evt:1:base-ref-diff")

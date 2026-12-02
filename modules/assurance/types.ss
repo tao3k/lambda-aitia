@@ -7,7 +7,7 @@
         (only-in :clan/poo/type define-type Type. element? Record)
         :std/list/list)
 
-(export AssuranceScopeContract assurance-text? assurance-digest?
+(export assurance-invalidation-receipt-record AssuranceScopeContract assurance-text? assurance-digest?
         assurance-node-kind? assurance-state? assurance-relation-plane?
         assurance-relation-kind? assurance-relation-kind-plane
         assurance-modality? assurance-evidence-kind?
@@ -101,104 +101,118 @@
     (denies . authority)
     (requires-review . authority)))
 
-(def (assurance-text? value)
-  (and (string? value) (> (string-length value) 0)))
-(def (assurance-digest? value)
-  (and (string? value)
-       (= (string-length value) 71)
-       (string=? (substring value 0 7) "sha256:")
-       (every (lambda (character)
-                (or (char<=? #\0 character #\9)
-                    (char<=? #\a character #\f)))
-              (string->list (substring value 7 71)))))
-(def (assurance-node-kind? value) (if (memq value +assurance-node-kinds+) #t #f))
-(def (assurance-state? value) (if (memq value +assurance-states+) #t #f))
-(def (assurance-relation-plane? value)
+(def (assurance-text? value) => :boolean
+  (if (and (string? value) (> (string-length value) 0)) #t #f))
+(def (assurance-digest? value) => :boolean
+  (if (and (string? value)
+           (= (string-length value) 71)
+           (string=? (substring value 0 7) "sha256:")
+           (every (lambda (character)
+                    (or (char<=? #\0 character #\9)
+                        (char<=? #\a character #\f)))
+                  (string->list (substring value 7 71))))
+    #t #f))
+(def (assurance-node-kind? value) => :boolean
+  (if (memq value +assurance-node-kinds+) #t #f))
+(def (assurance-state? value) => :boolean
+  (if (memq value +assurance-states+) #t #f))
+(def (assurance-relation-plane? value) => :boolean
   (if (memq value +assurance-relation-planes+) #t #f))
-(def (assurance-modality? value) (if (memq value +assurance-modalities+) #t #f))
-(def (assurance-evidence-kind? value)
+(def (assurance-modality? value) => :boolean
+  (if (memq value +assurance-modalities+) #t #f))
+(def (assurance-evidence-kind? value) => :boolean
   (if (memq value +assurance-evidence-kinds+) #t #f))
 (def (assurance-relation-kind-plane value)
   (let ((entry (assq value +assurance-relation-kind-planes+)))
     (and entry (cdr entry))))
-(def (assurance-relation-kind? value)
+(def (assurance-relation-kind? value) => :boolean
   (if (assurance-relation-kind-plane value) #t #f))
 
 ;;; Pure schema construction: no CLOS class registry or parent mutation.
-(def (assurance-record-type identity direct-slots: (fields '()))
+(def (assurance-record-type (identity : :symbol) direct-slots: (fields :~ list? := '()))
   (.cc (apply Record (apply append fields)) identity: identity))
-(def (assurance-record? descriptor value)
-  (and (object? value)
-       (memq (.ref descriptor 'proto) (compute-precedence-list! value))
-       (element? descriptor value)
-       #t))
+(def (assurance-record? (descriptor :~ object?) value) => :boolean
+  (if (and (object? value)
+           (memq (.ref descriptor 'proto) (compute-precedence-list! value))
+           (element? descriptor value))
+    #t #f))
 
-(def (text-slot name)
+(def (text-slot (name : :symbol))
   (list (make-keyword name) (list (.cc Type. sexp: name '.element? assurance-text?))))
-(def (enum-slot name predicate)
+(def (enum-slot (name : :symbol) (predicate : :procedure))
   (list (make-keyword name) (list (.cc Type. sexp: name '.element? predicate))))
-(def (maybe-text? value) (or (not value) (assurance-text? value)))
-(def (maybe-digest? value) (or (not value) (assurance-digest? value)))
-(def (text-list? values)
-  (and (list? values) (every assurance-text? values)))
-(def (symbol-list? values)
-  (and (list? values) (every symbol? values)))
-(def (evidence-kind-list? values)
-  (and (list? values) (pair? values)
-       (every assurance-evidence-kind? values)))
-(def (verifier-choice-reason? value)
-  (memq value '(chosen request-blocked evidence-kind-unsupported
-                capability-mismatch lower-priority)))
-(def (composition-blocker? value)
-  (or (not value)
-      (memq value '(conflicted-snapshot unresolved-frontier
-                    invalid-composition-claim insufficient-components
-                    invalid-component-claim missing-direct-obligation
-                    stale-direct-obligation))))
-(def (verification-blocker? value)
-  (or (not value)
-      (memq value '(conflicted-snapshot unresolved-frontier
-                    capability-unavailable stale-obligation
-                    dependency-unplanned dependency-blocked
-                    dependency-cycle))))
-(def (replacement-blocker? value)
-  (or (not value)
-      (memq value '(source-conflicted source-unresolved change-unresolved
-                    stale-source
-                    target-unchanged target-conflicted target-unresolved
-                    target-identity-changed graph-changed
-                    policy-changed claim-missing claim-changed))))
-(def (replacement-declaration-blocker? value)
-  (or (not value)
-      (memq value '(derivation-mismatch source-requirement-missing
-                    source-requirement-blocked target-frontier
-                    candidate-missing candidate-not-fresh candidate-not-unbound
-                    candidate-not-unknown candidate-claim-mismatch
-                    candidate-subject-mismatch candidate-scope-mismatch
-                    claim-not-declared support-link-missing
-                    support-link-hypothetical))))
-(def (revision-bindings? values)
-  (and (list? values)
-       (every (lambda (binding)
-                (and (pair? binding)
-                     (assurance-text? (car binding))
-                     (assurance-text? (cdr binding))))
-              values)))
-(def (witness-list? values)
-  (and (list? values) (every text-list? values)))
-(def (invalidation-trajectories? values)
-  (and (list? values)
-       (every (lambda (entry)
-                (and (list? entry)
-                     (= (length entry) 3)
-                     (assurance-text? (car entry))
-                     (text-list? (cadr entry))
-                     (text-list? (caddr entry))))
-              values)))
-(def (nonnegative-integer? value)
-  (and (integer? value) (>= value 0)))
-(def (one-of values)
-  (lambda (value) (if (memq value values) #t #f)))
+(def (maybe-text? value) => :boolean
+  (if (or (not value) (assurance-text? value)) #t #f))
+(def (maybe-digest? value) => :boolean
+  (if (or (not value) (assurance-digest? value)) #t #f))
+(def (text-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-text? input-values)) #t #f))
+(def (symbol-list? input-values) => :boolean
+  (if (and (list? input-values) (every symbol? input-values)) #t #f))
+(def (evidence-kind-list? input-values) => :boolean
+  (if (and (list? input-values) (pair? input-values)
+           (every assurance-evidence-kind? input-values))
+    #t #f))
+(def (verifier-choice-reason? value) => :boolean
+  (if (memq value '(chosen request-blocked evidence-kind-unsupported
+                    capability-mismatch lower-priority))
+    #t #f))
+(def (composition-blocker? value) => :boolean
+  (if (or (not value)
+          (memq value '(conflicted-snapshot unresolved-frontier
+                        invalid-composition-claim insufficient-components
+                        invalid-component-claim missing-direct-obligation
+                        stale-direct-obligation)))
+    #t #f))
+(def (verification-blocker? value) => :boolean
+  (if (or (not value)
+          (memq value '(conflicted-snapshot unresolved-frontier
+                        capability-unavailable stale-obligation
+                        dependency-unplanned dependency-blocked
+                        dependency-cycle)))
+    #t #f))
+(def (replacement-blocker? value) => :boolean
+  (if (or (not value)
+          (memq value '(source-conflicted source-unresolved change-unresolved
+                        stale-source
+                        target-unchanged target-conflicted target-unresolved
+                        target-identity-changed graph-changed
+                        policy-changed claim-missing claim-changed)))
+    #t #f))
+(def (replacement-declaration-blocker? value) => :boolean
+  (if (or (not value)
+          (memq value '(derivation-mismatch source-requirement-missing
+                        source-requirement-blocked target-frontier
+                        candidate-missing candidate-not-fresh candidate-not-unbound
+                        candidate-not-unknown candidate-claim-mismatch
+                        candidate-subject-mismatch candidate-scope-mismatch
+                        claim-not-declared support-link-missing
+                        support-link-hypothetical)))
+    #t #f))
+(def (revision-bindings? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (binding)
+                    (and (pair? binding)
+                         (assurance-text? (car binding))
+                         (assurance-text? (cdr binding))))
+                  input-values))
+    #t #f))
+(def (witness-list? input-values) => :boolean
+  (if (and (list? input-values) (every text-list? input-values)) #t #f))
+(def (invalidation-trajectories? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (entry)
+                    (and (list? entry)
+                         (= (length entry) 3)
+                         (assurance-text? (car entry))
+                         (text-list? (cadr entry))
+                         (text-list? (caddr entry))))
+                  input-values))
+    #t #f))
+(def (nonnegative-integer? value) => :boolean
+  (if (and (integer? value) (>= value 0)) #t #f))
+(def (one-of (allowed :~ list?))
+  (lambda (value) (if (memq value allowed) #t #f)))
 
 (def (node-slots)
   (list (text-slot 'identity)
@@ -206,10 +220,10 @@
         (text-slot 'revision)
         (enum-slot 'state assurance-state?)
         (enum-slot 'content-digest assurance-digest?)))
-(def (node-type identity)
+(def (node-type (identity : :symbol))
   (assurance-record-type identity direct-slots: (node-slots)))
 (def AssuranceNode (node-type 'aitia/assurance-node))
-(def (semantic-node-type identity slots)
+(def (semantic-node-type (identity : :symbol) (slots :~ list?))
   (assurance-record-type identity direct-slots: (append (node-slots) slots)))
 (def AssuranceArtifact
   (semantic-node-type
@@ -299,10 +313,10 @@
           (text-slot 'target)
           (enum-slot 'modality assurance-modality?))))
 
-(def (node-list? values)
-  (and (list? values) (every assurance-node? values)))
-(def (relation-list? values)
-  (and (list? values) (every assurance-relation? values)))
+(def (node-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-node? input-values)) #t #f))
+(def (relation-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-relation? input-values)) #t #f))
 (def AssuranceSnapshot
   (assurance-record-type 'aitia/assurance-snapshot
     direct-slots:
@@ -336,8 +350,8 @@
           (enum-slot 'capability symbol?)
           (text-slot 'scope)
           (enum-slot 'blocker replacement-blocker?))))
-(def (replacement-requirement-list? values)
-  (and (list? values) (every assurance-replacement-requirement? values)))
+(def (replacement-requirement-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-replacement-requirement? input-values)) #t #f))
 (def AssuranceReplacementDerivation
   (assurance-record-type 'aitia/replacement-derivation
     direct-slots:
@@ -396,11 +410,12 @@
           (enum-slot 'dependencies text-list?)
           (enum-slot 'selected? boolean?)
           (enum-slot 'blocker verification-blocker?))))
-(def (verification-request-list? values)
-  (and (list? values)
-       (every (lambda (value)
-                (assurance-verification-request? value))
-              values)))
+(def (verification-request-list? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (value)
+                    (assurance-verification-request? value))
+                  input-values))
+    #t #f))
 (def AssuranceVerificationPlan
   (assurance-record-type 'aitia/verification-plan
     direct-slots:
@@ -437,8 +452,8 @@
           (enum-slot 'priority nonnegative-integer?)
           (enum-slot 'evidence-kinds evidence-kind-list?)
           (enum-slot 'capability symbol?))))
-(def (verifier-candidate-list? values)
-  (and (list? values) (every assurance-verifier-candidate? values)))
+(def (verifier-candidate-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-verifier-candidate? input-values)) #t #f))
 (def AssuranceVerifierChoice
   (assurance-record-type 'aitia/verifier-choice
     direct-slots:
@@ -446,8 +461,8 @@
           (text-slot 'candidate-identity)
           (enum-slot 'selected? boolean?)
           (enum-slot 'reason verifier-choice-reason?))))
-(def (verifier-choice-list? values)
-  (and (list? values) (every assurance-verifier-choice? values)))
+(def (verifier-choice-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-verifier-choice? input-values)) #t #f))
 (def AssuranceVerifierChoiceReceipt
   (assurance-record-type 'aitia/verifier-choice-receipt
     direct-slots:
@@ -470,8 +485,8 @@
     direct-slots:
     (list (text-slot 'identity) (text-slot 'revision)
           (enum-slot 'digest assurance-digest?))))
-(def (verifier-input-list? values)
-  (and (list? values) (every assurance-verifier-input? values)))
+(def (verifier-input-list? input-values) => :boolean
+  (if (and (list? input-values) (every assurance-verifier-input? input-values)) #t #f))
 (def AssuranceVerifierOutcome
   (assurance-record-type 'aitia/verifier-outcome
     direct-slots:
@@ -523,27 +538,30 @@
 
 ;;; Host-checked support inventory is an input to Decision evaluation, not a
 ;;; Decision or an authority receipt. A POO presentation cannot grant release.
-(def (required-support-blocker? value)
-  (or (not value)
-      (memq value '(obligation-missing obligation-stale support-link-missing
-                    admission-missing admission-invalid
-                    evidence-link-missing counterevidence-present claim-not-current source-changed))))
+(def (required-support-blocker? value) => :boolean
+  (if (or (not value)
+          (memq value '(obligation-missing obligation-stale support-link-missing
+                        admission-missing admission-invalid
+                        evidence-link-missing counterevidence-present claim-not-current source-changed)))
+    #t #f))
 (def AssessmentRequiredSupport
   (assurance-record-type 'aitia/required-support-assessment
     direct-slots:
     (list (text-slot 'obligation)
           (enum-slot 'supported? boolean?)
           (enum-slot 'blocker required-support-blocker?))))
-(def (required-support-list? values)
-  (and (list? values) (every assessment-required-support? values)))
-(def (required-support-global-blocker? value)
-  (memq value '(snapshot-conflicted snapshot-unresolved claim-not-current
-                no-requirements duplicate-requirements
-                assumptions-unresolved defeaters-unresolved
-                claim-state-blocked challenge-unresolved source-changed)))
-(def (required-support-global-blockers? values)
-  (and (list? values)
-       (every required-support-global-blocker? values)))
+(def (required-support-list? input-values) => :boolean
+  (if (and (list? input-values) (every assessment-required-support? input-values)) #t #f))
+(def (required-support-global-blocker? value) => :boolean
+  (if (memq value '(snapshot-conflicted snapshot-unresolved claim-not-current
+                    no-requirements duplicate-requirements
+                    assumptions-unresolved defeaters-unresolved
+                    claim-state-blocked challenge-unresolved source-changed))
+    #t #f))
+(def (required-support-global-blockers? input-values) => :boolean
+  (if (and (list? input-values)
+           (every required-support-global-blocker? input-values))
+    #t #f))
 ;;; An inert witness records the exact verification and the declared method.
 ;;; It does not establish a stronger proposition or confer authority.
 (def AssuranceSupportWitness
@@ -559,10 +577,11 @@
           (text-slot 'producer) (text-slot 'tool) (text-slot 'tool-version)
           (enum-slot 'input-artifacts text-list?)
           (enum-slot 'expires-at nonnegative-integer?))))
-(def (support-witness-list? values)
-  (and (list? values)
-       (every (lambda (value) (assurance-record? AssuranceSupportWitness value))
-              values)))
+(def (support-witness-list? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (value) (assurance-record? AssuranceSupportWitness value))
+                  input-values))
+    #t #f))
 (def AssuranceAssumptionAssessment
   (assurance-record-type 'aitia/assumption-assessment
     direct-slots:
@@ -575,10 +594,11 @@
                      (one-of '(#f assumption-missing scope-mismatch assumption-unavailable
                                review-policy-unhandled validity-unqualified review-missing
                                claim-not-current source-changed))))))
-(def (assumption-assessments? values)
-  (and (list? values)
-       (every (lambda (value) (assurance-record? AssuranceAssumptionAssessment value))
-              values)))
+(def (assumption-assessments? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (value) (assurance-record? AssuranceAssumptionAssessment value))
+                  input-values))
+    #t #f))
 (def AssuranceChallengeAssessment
   (assurance-record-type 'aitia/challenge-assessment
     direct-slots:
@@ -589,20 +609,22 @@
           (enum-slot 'evidence-digest maybe-digest?)
           (enum-slot 'scope maybe-text?) (enum-slot 'obligation maybe-text?)
           (enum-slot 'relation maybe-text?))))
-(def (challenge-assessments? values)
-  (and (list? values)
-       (every (lambda (value) (assurance-record? AssuranceChallengeAssessment value))
-              values)))
+(def (challenge-assessments? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (value) (assurance-record? AssuranceChallengeAssessment value))
+                  input-values))
+    #t #f))
 (def AssuranceResidualDisposition
   (assurance-record-type 'aitia/residual-disposition
     direct-slots:
     (list (text-slot 'obligation) (text-slot 'decision) (text-slot 'authority)
           (text-slot 'policy) (text-slot 'policy-revision) (text-slot 'admission)
           (enum-slot 'outcome-digest assurance-digest?))))
-(def (residual-dispositions? values)
-  (and (list? values)
-       (every (lambda (value) (assurance-record? AssuranceResidualDisposition value))
-              values)))
+(def (residual-dispositions? input-values) => :boolean
+  (if (and (list? input-values)
+           (every (lambda (value) (assurance-record? AssuranceResidualDisposition value))
+                  input-values))
+    #t #f))
 (def AssuranceRequiredSupport
   (assurance-record-type 'aitia/required-support
     direct-slots:
@@ -649,9 +671,10 @@
           (enum-slot 'direct-obligations text-list?)
           (enum-slot 'current-obligations text-list?)
           (enum-slot 'blocker composition-blocker?))))
-(def (composition-requirement-list? values)
-  (and (list? values)
-       (every assurance-composition-requirement? values)))
+(def (composition-requirement-list? input-values) => :boolean
+  (if (and (list? input-values)
+           (every assurance-composition-requirement? input-values))
+    #t #f))
 (def AssuranceCompositionDerivation
   (assurance-record-type 'aitia/composition-derivation
     direct-slots:
@@ -673,136 +696,142 @@
   transparent: #t
   final: #t)
 
-(def (node-of-kind? class kind value)
-  (and (assurance-record? class value) (eq? (.ref value 'kind) kind)))
-(def (assurance-node? value)
-  (and (object? value) (.slot? value 'kind)
-       (case (.ref value 'kind)
-         ((artifact) (assurance-record? AssuranceArtifact value))
-         ((claim) (assurance-record? AssuranceClaim value))
-         ((assumption) (assurance-record? AssuranceAssumption value))
-         ((observation) (assurance-record? AssuranceObservation value))
-         ((event) (assurance-record? AssuranceEvent value))
-         ((action) (assurance-record? AssuranceAction value))
-         ((obligation) (assurance-record? AssuranceObligation value))
-         ((evidence) (assurance-record? AssuranceEvidence value))
-         ((counterexample) (assurance-record? AssuranceCounterexample value))
-         ((finding) (assurance-record? AssuranceFinding value))
-         ((decision) (assurance-record? AssuranceDecision value))
-         ((effect) (assurance-record? AssuranceEffect value))
-         (else #f))))
-(def (assurance-artifact? value) (node-of-kind? AssuranceArtifact 'artifact value))
-(def (assurance-claim? value) (node-of-kind? AssuranceClaim 'claim value))
-(def (assurance-assumption? value)
+(def (node-of-kind? (class :~ object?) (kind : :symbol) value) => :boolean
+  (if (and (assurance-record? class value) (eq? (.ref value 'kind) kind)) #t #f))
+(def (assurance-node? value) => :boolean
+  (if (and (object? value) (.slot? value 'kind)
+           (case (.ref value 'kind)
+             ((artifact) (assurance-record? AssuranceArtifact value))
+             ((claim) (assurance-record? AssuranceClaim value))
+             ((assumption) (assurance-record? AssuranceAssumption value))
+             ((observation) (assurance-record? AssuranceObservation value))
+             ((event) (assurance-record? AssuranceEvent value))
+             ((action) (assurance-record? AssuranceAction value))
+             ((obligation) (assurance-record? AssuranceObligation value))
+             ((evidence) (assurance-record? AssuranceEvidence value))
+             ((counterexample) (assurance-record? AssuranceCounterexample value))
+             ((finding) (assurance-record? AssuranceFinding value))
+             ((decision) (assurance-record? AssuranceDecision value))
+             ((effect) (assurance-record? AssuranceEffect value))
+             (else #f)))
+    #t #f))
+(def (assurance-artifact? value) => :boolean
+  (node-of-kind? AssuranceArtifact 'artifact value))
+(def (assurance-claim? value) => :boolean
+  (node-of-kind? AssuranceClaim 'claim value))
+(def (assurance-assumption? value) => :boolean
   (node-of-kind? AssuranceAssumption 'assumption value))
-(def (assurance-observation? value)
+(def (assurance-observation? value) => :boolean
   (node-of-kind? AssuranceObservation 'observation value))
-(def (assurance-event? value) (node-of-kind? AssuranceEvent 'event value))
-(def (assurance-action? value) (node-of-kind? AssuranceAction 'action value))
-(def (assurance-obligation? value)
+(def (assurance-event? value) => :boolean
+  (node-of-kind? AssuranceEvent 'event value))
+(def (assurance-action? value) => :boolean
+  (node-of-kind? AssuranceAction 'action value))
+(def (assurance-obligation? value) => :boolean
   (node-of-kind? AssuranceObligation 'obligation value))
-(def (assurance-evidence? value)
+(def (assurance-evidence? value) => :boolean
   (node-of-kind? AssuranceEvidence 'evidence value))
-(def (assurance-counterexample? value)
+(def (assurance-counterexample? value) => :boolean
   (node-of-kind? AssuranceCounterexample 'counterexample value))
-(def (assurance-finding? value)
+(def (assurance-finding? value) => :boolean
   (node-of-kind? AssuranceFinding 'finding value))
-(def (assurance-decision? value)
+(def (assurance-decision? value) => :boolean
   (node-of-kind? AssuranceDecision 'decision value))
-(def (assurance-effect? value) (node-of-kind? AssuranceEffect 'effect value))
-(def (assurance-relation? value)
-  (and (assurance-record? AssuranceRelation value)
-       (eq? (.ref value 'plane)
-            (assurance-relation-kind-plane (.ref value 'relation)))))
-(def (assurance-snapshot? value) (assurance-record? AssuranceSnapshot value))
-(def (assurance-replacement-requirement? value)
+(def (assurance-effect? value) => :boolean
+  (node-of-kind? AssuranceEffect 'effect value))
+(def (assurance-relation? value) => :boolean
+  (if (and (assurance-record? AssuranceRelation value)
+           (eq? (.ref value 'plane)
+                (assurance-relation-kind-plane (.ref value 'relation))))
+    #t #f))
+(def (assurance-snapshot? value) => :boolean
+  (assurance-record? AssuranceSnapshot value))
+(def (assurance-replacement-requirement? value) => :boolean
   (assurance-record? AssuranceReplacementRequirement value))
-(def (assurance-replacement-derivation? value)
+(def (assurance-replacement-derivation? value) => :boolean
   (assurance-record? AssuranceReplacementDerivation value))
-(def (assurance-replacement-declaration-receipt? value)
-  (and (assurance-record? AssuranceReplacementDeclarationReceipt value)
-       (eq? (not (.ref value 'blocker))
-            (if (.ref value 'final-snapshot-digest) #t #f))))
-(def (assurance-verification-policy? value)
+(def (assurance-replacement-declaration-receipt? value) => :boolean
+  (if (and (assurance-record? AssuranceReplacementDeclarationReceipt value)
+           (eq? (not (.ref value 'blocker))
+                (if (.ref value 'final-snapshot-digest) #t #f)))
+    #t #f))
+(def (assurance-verification-policy? value) => :boolean
   (assurance-record? AssuranceVerificationPolicy value))
-(def (assurance-verification-request? value)
-  (and (assurance-record? AssuranceVerificationRequest value)
-       (eq? (.ref value 'selected?)
-            (not (.ref value 'blocker)))))
-(def (assurance-verification-plan? value)
-  (and (assurance-record? AssuranceVerificationPlan value)
-       (equal?
-        (.ref value 'selected-obligations)
-        (map (lambda (request) (.ref request 'obligation-identity))
-             (filter (lambda (request) (.ref request 'selected?))
-                     (.ref value 'requests))))
-       (equal?
-        (.ref value 'blocked-obligations)
-        (map (lambda (request) (.ref request 'obligation-identity))
-             (filter (lambda (request) (not (.ref request 'selected?)))
-                     (.ref value 'requests))))))
-(def (assurance-verifier-candidate? value)
+(def (assurance-verification-request? value) => :boolean
+  (if (and (assurance-record? AssuranceVerificationRequest value)
+           (eq? (.ref value 'selected?)
+                (not (.ref value 'blocker))))
+    #t #f))
+(def (assurance-verification-plan? value) => :boolean
+  (if (and (assurance-record? AssuranceVerificationPlan value)
+           (equal?
+            (.ref value 'selected-obligations)
+            (map (lambda (request) (.ref request 'obligation-identity))
+                 (filter (lambda (request) (.ref request 'selected?))
+                         (.ref value 'requests))))
+           (equal?
+            (.ref value 'blocked-obligations)
+            (map (lambda (request) (.ref request 'obligation-identity))
+                 (filter (lambda (request) (not (.ref request 'selected?)))
+                         (.ref value 'requests)))))
+    #t #f))
+(def (assurance-verifier-candidate? value) => :boolean
   (assurance-record? AssuranceVerifierCandidate value))
-(def (assurance-verifier-choice? value)
-  (and (assurance-record? AssuranceVerifierChoice value)
-       (eq? (.ref value 'selected?)
-            (eq? (.ref value 'reason) 'chosen))))
-(def (assurance-verifier-choice-receipt? value)
+(def (assurance-verifier-choice? value) => :boolean
+  (if (and (assurance-record? AssuranceVerifierChoice value)
+           (eq? (.ref value 'selected?)
+                (eq? (.ref value 'reason) 'chosen)))
+    #t #f))
+(def (assurance-verifier-choice-receipt? value) => :boolean
   (assurance-record? AssuranceVerifierChoiceReceipt value))
-(def (assurance-verifier-input? value)
+(def (assurance-verifier-input? value) => :boolean
   (assurance-record? AssuranceVerifierInput value))
-(def (assurance-verifier-outcome? value)
+(def (assurance-verifier-outcome? value) => :boolean
   (assurance-record? AssuranceVerifierOutcome value))
-(def (assurance-evidence-admission-receipt? value)
-  (and (assurance-record? AssuranceEvidenceAdmissionReceipt value)
-       (eq? (.ref value 'eligible?) (not (.ref value 'blocker)))))
-(def (assessment-required-support? value)
-  (and (assurance-record? AssessmentRequiredSupport value)
-       (eq? (.ref value 'supported?) (not (.ref value 'blocker)))))
-(def (assurance-required-support? value)
-  (and (assurance-record? AssuranceRequiredSupport value)
-       (eq? (.ref value 'complete?)
-            (and (null? (.ref value 'blockers))
-                 (pair? (.ref value 'requirements))
-                 (every (lambda (item) (.ref item 'supported?))
-                        (.ref value 'requirements))))))
-(def (assurance-decision-preflight? value)
+(def (assurance-evidence-admission-receipt? value) => :boolean
+  (if (and (assurance-record? AssuranceEvidenceAdmissionReceipt value)
+           (eq? (.ref value 'eligible?) (not (.ref value 'blocker))))
+    #t #f))
+(def (assessment-required-support? value) => :boolean
+  (if (and (assurance-record? AssessmentRequiredSupport value)
+           (eq? (.ref value 'supported?) (not (.ref value 'blocker))))
+    #t #f))
+(def (assurance-required-support? value) => :boolean
+  (if (and (assurance-record? AssuranceRequiredSupport value)
+           (eq? (.ref value 'complete?)
+                (and (null? (.ref value 'blockers))
+                     (pair? (.ref value 'requirements))
+                     (every (lambda (item) (.ref item 'supported?))
+                            (.ref value 'requirements)))))
+    #t #f))
+(def (assurance-decision-preflight? value) => :boolean
   (assurance-record? AssuranceDecisionPreflight value))
-(def (assurance-verification-subject? value)
+(def (assurance-verification-subject? value) => :boolean
   (assurance-record? AssuranceVerificationSubject value))
-(def (assurance-composition-requirement? value)
+(def (assurance-composition-requirement? value) => :boolean
   (assurance-record? AssuranceCompositionRequirement value))
-(def (assurance-composition-derivation? value)
+(def (assurance-composition-derivation? value) => :boolean
   (assurance-record? AssuranceCompositionDerivation value))
-(def (assurance-invalidation-receipt? value)
-  (assurance-invalidation-receipt-record? value))
-(def (assurance-invalidation-receipt-ref receipt name)
+(def (assurance-invalidation-receipt? value) => :boolean
+  (if (assurance-invalidation-receipt-record? value) #t #f))
+(def (assurance-invalidation-receipt-ref receipt (name : :symbol))
   (unless (assurance-invalidation-receipt? receipt)
     (error "not an assurance invalidation receipt" receipt))
-  (case name
-    ((identity) (assurance-invalidation-receipt-record-identity receipt))
-    ((snapshot-digest)
-     (assurance-invalidation-receipt-record-snapshot-digest receipt))
-    ((changed) (assurance-invalidation-receipt-record-changed receipt))
-    ((impacted) (assurance-invalidation-receipt-record-impacted receipt))
-    ((invalidated-evidence)
-     (assurance-invalidation-receipt-record-invalidated-evidence receipt))
-    ((required-obligations)
-     (assurance-invalidation-receipt-record-required-obligations receipt))
-    ((invalidated-decisions)
-     (assurance-invalidation-receipt-record-invalidated-decisions receipt))
-    ((blocked-effects)
-     (assurance-invalidation-receipt-record-blocked-effects receipt))
-    ((witnesses) (assurance-invalidation-receipt-record-witnesses receipt))
-    ((unresolved) (assurance-invalidation-receipt-record-unresolved receipt))
-    ((strong-components)
-     (assurance-invalidation-receipt-record-strong-components receipt))
-    ((cyclic-components)
-     (assurance-invalidation-receipt-record-cyclic-components receipt))
-    ((temporal-proven?)
-     (assurance-invalidation-receipt-record-temporal-proven? receipt))
-    ((release-authorized?)
-     (assurance-invalidation-receipt-record-release-authorized? receipt))
-    ((runtime-executed?)
-     (assurance-invalidation-receipt-record-runtime-executed? receipt))
-    (else (error "unknown assurance invalidation receipt field" name))))
+  (using (receipt :- assurance-invalidation-receipt-record)
+    (case name
+      ((identity) receipt.identity)
+      ((snapshot-digest) receipt.snapshot-digest)
+      ((changed) receipt.changed)
+      ((impacted) receipt.impacted)
+      ((invalidated-evidence) receipt.invalidated-evidence)
+      ((required-obligations) receipt.required-obligations)
+      ((invalidated-decisions) receipt.invalidated-decisions)
+      ((blocked-effects) receipt.blocked-effects)
+      ((witnesses) receipt.witnesses)
+      ((unresolved) receipt.unresolved)
+      ((strong-components) receipt.strong-components)
+      ((cyclic-components) receipt.cyclic-components)
+      ((temporal-proven?) receipt.temporal-proven?)
+      ((release-authorized?) receipt.release-authorized?)
+      ((runtime-executed?) receipt.runtime-executed?)
+      (else (error "unknown assurance invalidation receipt field" name)))))

@@ -13,10 +13,10 @@
 
 (export make-sdlc-implementation)
 
-(def (make-sdlc-implementation assurance digest-design)
-  (def (text-slot name)
+(def (make-sdlc-implementation assurance (digest-design : :procedure))
+  (def (text-slot (name : :symbol))
     (sdlc-record-field name type-predicate: sdlc-text?))
-  (def (digest-slot name)
+  (def (digest-slot (name : :symbol))
     (sdlc-record-field name type-predicate: (lambda (value) ((.get assurance digest?) value))))
 
   (def SdlcDesignImplementationLink
@@ -30,8 +30,8 @@
             (text-slot 'snapshot) (text-slot 'snapshot-revision)
             (digest-slot 'snapshot-context-digest))))
 
-  (def (sdlc-design-implementation-link? value)
-    (sdlc-record? SdlcDesignImplementationLink value))
+  (def (sdlc-design-implementation-link? value) => :boolean
+    (if (sdlc-record? SdlcDesignImplementationLink value) #t #f))
 
   (def (sdlc-design-implementation-link contract-value guarantee-value
                                         source-value snapshot-value)
@@ -56,11 +56,11 @@
          snapshot-revision: (.ref snapshot-value 'revision)
          snapshot-context-digest: (.ref snapshot-value 'context-digest))))
 
-  (def (ordered-ids values)
-    (list-sort string<? (delete-duplicates/hash values)))
-  (def (find-id values id)
-    (find (lambda (value) (equal? (.ref value 'identity) id)) values))
-  (def (bound-source assurance snapshot id)
+  (def (ordered-ids (input-values :~ list?))
+    (list-sort string<? (delete-duplicates/hash input-values)))
+  (def (find-id (input-values :~ list?) (id : :string))
+    (find (lambda (value) (equal? (.ref value 'identity) id)) input-values))
+  (def (bound-source assurance snapshot (id : :string))
     (let ((binding (assoc id (.ref snapshot 'source-revisions)))
           (node (find-id (.ref snapshot 'nodes) id)))
       (and binding node ((.get assurance artifact?) node)

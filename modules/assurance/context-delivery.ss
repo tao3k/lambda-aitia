@@ -4,7 +4,7 @@
 
 (import (only-in :std/list/list find)
         (only-in :std/encoding/json JSONReadOptions json->string string->json)
-        (only-in :clan/poo/object .ref)
+        (only-in :clan/poo/object .ref object?)
         (only-in :tao3k/yuanxu/module-system/feature/source-lock-feature source-lock-payload-digest)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/runtime/monotonic-clock
                  monotonic-seconds)
@@ -22,14 +22,14 @@
 (def input-options
   (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
 
-(def (read-input text)
+(def (read-input (text : :string))
   (string->json text input-options))
 
-(def (read-request-input text)
+(def (read-request-input (text : :string))
   (let (request (read-input text))
     (and (hash-table? request) (hash-get request "input"))))
 
-(def (selected-history source element-id)
+(def (selected-history (source :~ object?) (element-id : :string))
   (let* ((graph (org-source-element-graph (.ref source 'source)))
          (matches
           (org-element-map (make-org-element-query-context graph) "headline"
@@ -51,7 +51,7 @@
          (assurance-prepare-context-body owner reference (json->string request)))))
 
 ;; Recovery checks the original bytes instead of rendering another request.
-(def (assurance-prepare-context-body owner reference body)
+(def (assurance-prepare-context-body owner reference (body : :string))
   (let* ((journal (context-query-export owner))
          (observed (find (lambda (row) (equal? reference (.ref row 'semantic-digest)))
                          (.ref journal 'queries))))
@@ -84,7 +84,7 @@
                   (vector body (lambda () ((force reader))))))))))
 
 ;; The second result is a read-only assessment operation for a completed send.
-(def (assurance-deliver-context-input owner reference settings projected send)
+(def (assurance-deliver-context-input owner reference settings projected (send : :procedure))
   (let (prepared (assurance-prepare-context-input owner reference settings projected))
     (if prepared
         (let* ((body (vector-ref prepared 0))

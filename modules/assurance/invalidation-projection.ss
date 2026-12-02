@@ -7,7 +7,7 @@
 ;;; Graph. Impact traversal, relation trajectories, and SCC analysis remain
 ;;; owned by Agentic AI Lab.
 
-(import (only-in :clan/poo/object .ref)
+(import (only-in :clan/poo/object .ref object?)
         (only-in :tao3k/yuanxu/graph/algorithms
                  yuanxu-graph-loop-analysis-receipt)
         (only-in :tao3k/yuanxu/graph/types
@@ -24,10 +24,10 @@
   '(depends-on composes implements tests refines supports discharges
     invalidates defeats authorizes denies requires-review))
 
-(def (invalidation-graph-id identity)
+(def (invalidation-graph-id (identity : :string))
   (string->symbol identity))
 
-(def (invalidation-direction relation)
+(def (invalidation-direction (relation :~ object?))
   (let ((plane (.ref relation 'plane)) (kind (.ref relation 'relation)))
     (cond
      ((and (eq? plane 'structural)
@@ -42,10 +42,11 @@
       (cons (.ref relation 'source) (.ref relation 'target)))
      (else #f))))
 
-(def (known-direction? direction identities)
-  (and direction
-       (member (car direction) identities)
-       (member (cdr direction) identities)))
+(def (known-direction? direction (identities :~ list?)) => :boolean
+  (if (and direction
+           (member (car direction) identities)
+           (member (cdr direction) identities))
+    #t #f))
 
 (def (assurance-invalidation-graph snapshot)
   (unless (assurance-snapshot? snapshot) (error "invalid assurance snapshot"))
@@ -81,18 +82,18 @@
            (cons 'graph-owner 'agentic-ai-lab)
            (cons 'purpose 'structural-invalidation)))))
 
-(def (components->identities components)
+(def (components->identities (components :~ list?))
   (map (lambda (component) (map symbol->string component)) components))
 
-(def (trajectory->projection trajectory)
+(def (trajectory->projection (trajectory :~ object?))
   (list (symbol->string (.ref trajectory 'target-node-id))
         (map symbol->string (.ref trajectory 'node-path))
         (map symbol->string (.ref trajectory 'relation-path))))
 
-(def (trajectory-projection<? left right)
-  (string<? (car left) (car right)))
+(def (trajectory-projection<? (left : :pair) (right : :pair)) => :boolean
+  (if (string<? (car left) (car right)) #t #f))
 
-(def (assurance-invalidation-analysis snapshot seeds)
+(def (assurance-invalidation-analysis snapshot (seeds :~ list?))
   (let* ((graph-value (assurance-invalidation-graph snapshot))
          (loop-analysis (yuanxu-graph-loop-analysis-receipt graph-value)))
     (if (null? seeds)
