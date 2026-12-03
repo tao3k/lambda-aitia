@@ -335,24 +335,27 @@
     "certified-dossier"
     "git-blob-unchanged"))
 
-(def (%review-hex-char? ch)
-  (or (and (char>=? ch #\0) (char<=? ch #\9))
-      (and (char>=? ch #\a) (char<=? ch #\f))
-      (and (char>=? ch #\A) (char<=? ch #\F))))
+(def (%review-hex-char? (ch : :char)) => :boolean
+  (if (or (and (char>=? ch #\0) (char<=? ch #\9))
+          (and (char>=? ch #\a) (char<=? ch #\f))
+          (and (char>=? ch #\A) (char<=? ch #\F)))
+    #t #f))
 
-(def (%review-strong-sha256? x)
-  (and (string? x)
-       (>= (string-length x) 71)
-       (string=? (substring x 0 7) "sha256:")
-       (let loop ((i 7) (n (string-length x)))
-         (cond
-          ((>= i n) #t)
-          ((%review-hex-char? (string-ref x i)) (loop (+ i 1) n))
-          (else #f)))))
+(def (%review-strong-sha256? x) => :boolean
+  (if (and (string? x)
+           (>= (string-length x) 71)
+           (string=? (substring x 0 7) "sha256:")
+           (let loop ((i 7) (n (string-length x)))
+             (cond
+              ((>= i n) #t)
+              ((%review-hex-char? (string-ref x i)) (loop (+ i 1) n))
+              (else #f))))
+    #t #f))
 
-(def (strong-refutation-evidence? kind digest)
-  (and (%review-strong-sha256? digest)
-       (if (member (string-downcase (sym->str kind)) +strong-refutation-evidence-kinds+) #t #f)))
+(def (strong-refutation-evidence? kind digest) => :boolean
+  (if (and (%review-strong-sha256? digest)
+           (member (string-downcase (sym->str kind)) +strong-refutation-evidence-kinds+))
+    #t #f))
 
 (def (parse-sexp-probe form)
   ;; Supports:
@@ -546,10 +549,10 @@
 
 ;; ── Stratified ASCENT Coding-Review Progress, No-Backtracking & Strong-Evidence Gate ──
 
-(def (%review-sorted-unique-strings xs)
+(def (%review-sorted-unique-strings (xs : :list)) => :list
   (list-sort string<? (delete-duplicates/hash (filter non-empty-string? xs))))
 
-(def (%review-index-strings items)
+(def (%review-index-strings (items : :list))
   (let* ((uniq (%review-sorted-unique-strings items))
          (str->i (make-hash-table))
          (i->str (make-vector (length uniq))))
@@ -560,7 +563,7 @@
         (loop (+ i 1) (cdr rest))))
     (values str->i i->str)))
 
-(def (%review-hash-or-slot obj str-key sym-key default)
+(def (%review-hash-or-slot obj (str-key : :string) (sym-key : :symbol) default)
   (cond
    ((hash-table? obj)
     (if (hash-key? obj str-key) (hash-get obj str-key) default))
@@ -568,13 +571,13 @@
     (opt-slot obj sym-key default))
    (else default)))
 
-(def (%review-listify raw)
+(def (%review-listify raw) => :list
   (cond
    ((list? raw) raw)
    ((vector? raw) (vector->list raw))
    (else '())))
 
-(def (%review-entry-weak-code entry req-strong-refut? req-strong-all?)
+(def (%review-entry-weak-code entry (req-strong-refut? : :boolean) (req-strong-all? : :boolean))
   ;; 0=strong, 1=weak-prose-only, 2=missing-strong-witness-digest, 3=unrecognized-evidence-kind
   (let* ((status-str (string-downcase (sym->str (%review-hash-or-slot entry "status" 'status "verified"))))
          (dir-raw (%review-hash-or-slot entry "direction" 'direction #f))
@@ -600,7 +603,7 @@
       ((and needs-witness? (not (member evk-str +strong-refutation-evidence-kinds+))) 3)
       (else 0)))))
 
-(def (evaluate-coding-review-progress ev-chain fallback-requested-subjects)
+(def (evaluate-coding-review-progress ev-chain (fallback-requested-subjects : :list))
   (let* ((prior-raw (%review-listify (%review-hash-or-slot ev-chain "priorEntries" 'prior-entries '())))
          (state-raw (%review-listify (%review-hash-or-slot ev-chain "subjectStates" 'subject-states '())))
          (cand-raw (filter non-empty-string?

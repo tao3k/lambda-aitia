@@ -761,7 +761,7 @@
       evidence-kind: (or (hash-get row "evidenceKind") "")
       evidence-digest: (or (hash-get row "evidenceDigest") "")))
 
-(def (progress-review->json pr)
+(def (progress-review->json (pr :~ object?))
   (hash (schema (.ref pr 'schema))
         (totalScopeSubjects (.ref pr 'total-scope-subjects))
         (coveredScopeSubjects (.ref pr 'covered-scope-subjects))
