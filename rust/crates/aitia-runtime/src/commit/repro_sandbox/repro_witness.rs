@@ -14,8 +14,9 @@ use crate::commit::{Result, defense_audit, err};
 
 use super::command::{
     classify_concurrency_oracle, detect_race_signature, parse_allowlisted_repro_argv,
-    run_bounded_sandbox_cmd,
+    run_bounded_sandbox_cmd_with_limit,
 };
+use super::limits::ReproSandboxLimits;
 use super::worktree::{
     IsolatedWorktreeGuard, apply_patch_to_worktree, inject_repro_test_file,
     validate_safe_identifier, validate_safe_rel_path, validate_sha256,
@@ -23,14 +24,12 @@ use super::worktree::{
 };
 
 pub(crate) const REPRO_WITNESS_RECEIPT_SCHEMA: &str = "lambda-aitia.repro-witness-receipt.v1";
-const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
-const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 60;
-const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
 
 pub(crate) fn run_repro_witness_sandbox(
     req: &Value,
     session_opt: Option<&AitiaSession>,
 ) -> Result<Value> {
+    let limits = ReproSandboxLimits::from_request(req);
     let repo_str = req["repo"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -80,8 +79,11 @@ pub(crate) fn run_repro_witness_sandbox(
         req.get("reproTestSource").and_then(Value::as_str),
     ) {
         (Some(path_raw), Some(source)) => {
-            if source.len() > MAX_REPRO_TEST_BYTES {
-                return Err(err("reproTestSource exceeds 128 KiB safety bound"));
+            if source.len() > limits.max_repro_test_bytes {
+                return Err(err(format!(
+                    "reproTestSource exceeds configured maxReproTestBytes ({}) bound",
+                    limits.max_repro_test_bytes
+                )));
             }
             Some((validate_safe_rel_path(path_raw)?, source.to_owned()))
         }
@@ -98,8 +100,11 @@ pub(crate) fn run_repro_witness_sandbox(
         req.get("functionalTestSource").and_then(Value::as_str),
     ) {
         (Some(path_raw), Some(source)) => {
-            if source.len() > MAX_REPRO_TEST_BYTES {
-                return Err(err("functionalTestSource exceeds 128 KiB safety bound"));
+            if source.len() > limits.max_repro_test_bytes {
+                return Err(err(format!(
+                    "functionalTestSource exceeds configured maxReproTestBytes ({}) bound",
+                    limits.max_repro_test_bytes
+                )));
             }
             let rel = validate_safe_rel_path(path_raw)?;
             if injected_test.as_ref().is_some_and(|(p, _)| p == &rel) {
@@ -122,8 +127,11 @@ pub(crate) fn run_repro_witness_sandbox(
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
         .map(|s| {
-            if s.len() > MAX_REPRO_TEST_BYTES {
-                Err(err("patchDiff exceeds 128 KiB safety bound"))
+            if s.len() > limits.max_patch_source_bytes {
+                Err(err(format!(
+                    "patchDiff exceeds configured maxPatchSourceBytes ({}) bound",
+                    limits.max_patch_source_bytes
+                )))
             } else {
                 Ok(s.to_owned())
             }
@@ -135,8 +143,11 @@ pub(crate) fn run_repro_witness_sandbox(
         req.get("patchSource").and_then(Value::as_str),
     ) {
         (Some(path_raw), Some(source)) => {
-            if source.len() > MAX_REPRO_TEST_BYTES {
-                return Err(err("patchSource exceeds 128 KiB safety bound"));
+            if source.len() > limits.max_patch_source_bytes {
+                return Err(err(format!(
+                    "patchSource exceeds configured maxPatchSourceBytes ({}) bound",
+                    limits.max_patch_source_bytes
+                )));
             }
             Some((validate_safe_rel_path(path_raw)?, source.to_owned()))
         }
@@ -148,14 +159,42 @@ pub(crate) fn run_repro_witness_sandbox(
         }
     };
 
-    let timeout_secs = match req.get("timeoutSecs").and_then(Value::as_u64) {
-        Some(n) if (1..=MAX_REPRO_TIMEOUT_SECS).contains(&n) => n,
-        Some(n) => {
+    let mut ephemeral_patch_files: Vec<(PathBuf, String)> = Vec::new();
+    if let Some(arr) = req.get("patchFiles").and_then(Value::as_array) {
+        if arr.len() > limits.max_patch_files {
             return Err(err(format!(
-                "timeoutSecs must be in 1..={MAX_REPRO_TIMEOUT_SECS}, got {n}"
+                "patchFiles exceeds configured maxPatchFiles ({}) bound",
+                limits.max_patch_files
             )));
         }
-        None => DEFAULT_REPRO_TIMEOUT_SECS,
+        let mut total_bytes = 0usize;
+        for item in arr {
+            let path_raw = item["path"]
+                .as_str()
+                .ok_or_else(|| err("patchFiles entry requires `path`"))?;
+            let source = item["source"]
+                .as_str()
+                .ok_or_else(|| err("patchFiles entry requires `source`"))?;
+            total_bytes = total_bytes.saturating_add(source.len());
+            if total_bytes > limits.max_patch_source_bytes {
+                return Err(err(format!(
+                    "patchFiles total size exceeds configured maxPatchSourceBytes ({}) bound",
+                    limits.max_patch_source_bytes
+                )));
+            }
+            ephemeral_patch_files.push((validate_safe_rel_path(path_raw)?, source.to_owned()));
+        }
+    }
+
+    let timeout_secs = match req.get("timeoutSecs").and_then(Value::as_u64) {
+        Some(n) if (1..=limits.max_timeout_secs).contains(&n) => n,
+        Some(n) => {
+            return Err(err(format!(
+                "timeoutSecs must be in 1..={}, got {n}",
+                limits.max_timeout_secs
+            )));
+        }
+        None => limits.default_timeout_secs,
     };
     let timeout = Duration::from_secs(timeout_secs);
     let allow_timeout_as_failure = req
@@ -192,7 +231,8 @@ pub(crate) fn run_repro_witness_sandbox(
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(base_wt.path(), rel_path, source)?;
     }
-    let base_run = run_bounded_sandbox_cmd(&argv, base_wt.path(), timeout)?;
+    let base_run =
+        run_bounded_sandbox_cmd_with_limit(&argv, base_wt.path(), timeout, limits.max_output_bytes)?;
     let base_repro_failed = if base_run.timed_out {
         allow_timeout_as_failure
     } else {
@@ -203,7 +243,9 @@ pub(crate) fn run_repro_witness_sandbox(
     //    When an ephemeral candidate patch is supplied, branch `cand_wt` directly from `base_commit`
     //    without mixing in unrelated local working-tree edits so `base_wt` vs `cand_wt`, Scheme G2,
     //    and `candidatePatchDiff` stay a pure 1:1 diff of the candidate patch alone.
-    let has_ephemeral_patch = ephemeral_patch_diff.is_some() || ephemeral_patch_file.is_some();
+    let has_ephemeral_patch = ephemeral_patch_diff.is_some()
+        || ephemeral_patch_file.is_some()
+        || !ephemeral_patch_files.is_empty();
     let cand_commit = if has_ephemeral_patch {
         &vcs.base_commit
     } else {
@@ -218,6 +260,9 @@ pub(crate) fn run_repro_witness_sandbox(
         apply_patch_to_worktree(cand_wt.path(), patch_diff)?;
     }
     if let Some((ref rel_path, ref source)) = ephemeral_patch_file {
+        inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+    }
+    for (rel_path, source) in &ephemeral_patch_files {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
     }
 
@@ -266,7 +311,12 @@ pub(crate) fn run_repro_witness_sandbox(
                 }
                 inject_repro_test_file(cand_wt.path(), rel_path, source)?;
             }
-            let outcome = run_bounded_sandbox_cmd(f_argv, cand_wt.path(), timeout)?;
+            let outcome = run_bounded_sandbox_cmd_with_limit(
+                f_argv,
+                cand_wt.path(),
+                timeout,
+                limits.max_output_bytes,
+            )?;
             Some((f_display.clone(), outcome))
         }
         None => None,
@@ -285,7 +335,8 @@ pub(crate) fn run_repro_witness_sandbox(
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
     }
-    let patch_run = run_bounded_sandbox_cmd(&argv, cand_wt.path(), timeout)?;
+    let patch_run =
+        run_bounded_sandbox_cmd_with_limit(&argv, cand_wt.path(), timeout, limits.max_output_bytes)?;
     let patch_repro_passed = !patch_run.timed_out && patch_run.exit_code == Some(0);
     let patch_g2_findings: u64 = match g2_report.get("totalFindings").and_then(Value::as_u64) {
         Some(n) => n,
@@ -375,13 +426,14 @@ pub(crate) fn run_repro_witness_sandbox(
         "witnessDigest": witness_digest,
         "actionAuthorized": false,
     });
-    if let Some(obj) = receipt.as_object_mut()
-        && let Some((_, ref f_res)) = functional_run
-    {
-        obj.insert(
-            "functionalOutputExcerpt".to_owned(),
-            json!(f_res.output_excerpt),
-        );
+    if let Some(obj) = receipt.as_object_mut() {
+        obj.insert("appliedLimits".to_owned(), limits.to_json());
+        if let Some((_, ref f_res)) = functional_run {
+            obj.insert(
+                "functionalOutputExcerpt".to_owned(),
+                json!(f_res.output_excerpt),
+            );
+        }
     }
 
     if let Some(vault_raw) = req

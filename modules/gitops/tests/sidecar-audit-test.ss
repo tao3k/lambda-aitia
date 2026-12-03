@@ -568,4 +568,137 @@
         (check-equal? (.get ev-good action-authorized?) #f)
         (check-equal? (.get ev-bad admitted?) #f)
         (check-equal? (.get r-bad choice-accepted?) #f)
-        (check (and (member "dynamic-verification-dag-refused" (.get r-bad blockers)) #t) => #t)))))
+        (check (and (member "dynamic-verification-dag-refused" (.get r-bad blockers)) #t) => #t)))
+
+    (test-case "Coding Review Progress Gate: monotonic no-backtracking, strong wrong-direction refutation evidence, and finite Exit Gate"
+      (let* ((ctx "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+             (wit-bug "sha256:1111111111111111111111111111111111111111111111111111111111111111")
+             (wit-refute "sha256:2222222222222222222222222222222222222222222222222222222222222222")
+             ;; 1. Attempting to backtrack onto an already-sealed unchanged file MUST be refused!
+             (chain-backtrack
+              (.o prior-entries:
+                  (list (.o entry-id: "DET-001" subject: "src/sealed.ss" recorded-digest: "oid-1"
+                            direction: "confirmed-defect" evidence-strength: "strong-dual"
+                            evidence-kind: "aitia-9layer-witness" witness-digest: wit-bug loc-weight: 800))
+                  subject-states:
+                  (list (.o subject: "src/sealed.ss" current-digest: "oid-1" dirty?: #f loc-weight: 800)
+                        (.o subject: "src/open.ss" current-digest: "oid-2" dirty?: #f loc-weight: 200))
+                  candidate-subjects: '("src/sealed.ss" "src/open.ss")
+                  policy: (.o forbid-backtracking?: #t exit-gate-target-pct: 90)))
+             (r-bt
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   focus-paths: '("src/sealed.ss")
+                   evidence-chain: chain-backtrack)))
+             ;; 2. Prose-only wrong-direction refutation under strict mode MUST be rejected & NOT prune branch!
+             (plan-weak-refute
+              "(aitia-review-plan
+                 (scenario \"weak-wrong-direction\")
+                 (open-branches \"hyp-real-bug\" \"hyp-false-lead\")
+                 (probes
+                   (probe \"hyp-false-lead\" refutes \"looks fine by eye\")))")
+             (r-weak
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   strict-refutation-evidence?: #t
+                   plan-sexp: plan-weak-refute)))
+             ;; 3. Strong executable refutation witness seals wrong direction, prunes branch, and hits Exit Gate!
+             (plan-strong-refute
+              (string-append
+               "(aitia-review-plan\n"
+               "  (scenario \"strong-wrong-direction\")\n"
+               "  (open-branches \"hyp-real-bug\" \"hyp-false-lead\")\n"
+               "  (probes\n"
+               "    (probe \"hyp-false-lead\" refutes \"O0==O1 identical\"\n"
+               "      (evidence-kind \"differential-o0-o1\")\n"
+               "      (evidence-digest \"" wit-refute "\"))))"))
+             (chain-exit
+              (.o prior-entries:
+                  (list (.o entry-id: "DET-001" subject: "src/sealed.ss" recorded-digest: "oid-1"
+                            direction: "confirmed-defect" evidence-strength: "strong-dual"
+                            evidence-kind: "aitia-9layer-witness" witness-digest: wit-bug loc-weight: 800)
+                        (.o entry-id: "REF-001" subject: "src/open.ss" recorded-digest: "oid-2"
+                            direction: "wrong-direction-refuted" evidence-strength: "strong-executable"
+                            evidence-kind: "differential-o0-o1" witness-digest: wit-refute loc-weight: 200))
+                  subject-states:
+                  (list (.o subject: "src/sealed.ss" current-digest: "oid-1" dirty?: #f loc-weight: 800)
+                        (.o subject: "src/open.ss" current-digest: "oid-2" dirty?: #f loc-weight: 200))
+                  candidate-subjects: '("src/sealed.ss" "src/open.ss")
+                  requested-subjects: '()
+                  policy: (.o forbid-backtracking?: #t exit-gate-target-pct: 90)))
+             (r-exit
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   evidence-chain: chain-exit
+                   plan-sexp: plan-strong-refute))))
+        ;; Backtracking refused mechanically
+        (check-equal? (.get r-bt choice-accepted?) #f)
+        (check (and (member "evidence-chain-backtrack-forbidden" (.get r-bt blockers)) #t) => #t)
+        (check-equal? (.get (.get r-bt progress-review) review-phase-decision) "refused-backtrack")
+        (check-equal? (.get (.get r-bt progress-review) unexplored-frontier) '("src/open.ss"))
+        ;; Weak wrong-direction refutation refused & branch NOT pruned (still 2 worlds!)
+        (check-equal? (.get r-weak choice-accepted?) #f)
+        (check (and (member "wrong-direction-lacks-strong-evidence" (.get r-weak blockers)) #t) => #t)
+        (check-equal? (length (.get r-weak weak-refutations-rejected)) 1)
+        (check-equal? (.get (.get r-weak ascent-choice-solution) world-count) 2)
+        ;; Strong wrong-direction refutation prunes to 1 world & reaches finite Exit Gate!
+        (check-equal? (.get r-exit choice-accepted?) #t)
+        (check-equal? (.get r-exit weak-refutations-rejected) '())
+        (check-equal? (.get (.get r-exit ascent-choice-solution) world-count) 1)
+        (check-equal? (.get (.get r-exit progress-review) loc-coverage-pct) 100)
+        (check-equal? (.get (.get r-exit progress-review) exit-gate-reached?) #t)
+        (check-equal? (.get (.get r-exit progress-review) review-phase-decision) "exit-gate-reached")
+        (check (and (member "complete-exit-gate-review" (map (lambda (c) (.get c choice-id)) (.get r-exit choices))) #t) => #t)
+        (check-equal? (.get r-exit action-authorized?) #f)))
+
+    (test-case "Sticky session preserves discharged Quint/Lean formal evidence and evidenceChain across Stage 4 turns"
+      (let* ((ctx "sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+             (sid "sticky-gap3-gap4-test-session")
+             (wit-bug "sha256:1111111111111111111111111111111111111111111111111111111111111111")
+             (chain
+              (.o prior-entries:
+                  (list (.o entry-id: "DET-001" subject: "src/sealed.ss" recorded-digest: "oid-1"
+                            direction: "confirmed-defect" evidence-strength: "strong-dual"
+                            evidence-kind: "aitia-9layer-witness" witness-digest: wit-bug loc-weight: 500))
+                  subject-states:
+                  (list (.o subject: "src/sealed.ss" current-digest: "oid-1" dirty?: #f loc-weight: 500)
+                        (.o subject: "src/open.ss" current-digest: "oid-2" dirty?: #f loc-weight: 500))
+                  candidate-subjects: '("src/sealed.ss" "src/open.ss")
+                  policy: (.o forbid-backtracking?: #t exit-gate-target-pct: 90)))
+             (de-cfg "(de-config (subdomains \"api-contracts\") (formal-libraries (quint (enable #t)) (lean (enable #t))))")
+             (asc-ov "(ascent-overlay (obligation \"ob-itf\" (when-subdomain \"api-contracts\") (method \"de-quint\") (evidence \"ev:quint-itf\")) (obligation \"ob-repro\" (when-subdomain \"api-contracts\") (method \"de-native-oracle\") (evidence \"ev:repro-witness\")))")
+             (r-stage2
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   session-id: sid
+                   focus-paths: '("src/open.ss")
+                   evidence-chain: chain
+                   de-config-sexp: de-cfg
+                   ascent-rules-sexp: asc-ov
+                   formal-models:
+                   (list (.o model-id: "CastModel.qnt" library-package: "@deterministic-engineering/quint-models"
+                             context-digest: ctx passed?: #t countermodel-verified?: #t proof-clean?: #t)
+                         (.o model-id: "CastProof.lean" library-package: "@deterministic-engineering/lean-models"
+                             context-digest: ctx passed?: #t countermodel-verified?: #t proof-clean?: #t)))))
+             ;; Stage 4 turn omits deConfig/ascentRules/formalModels/evidenceChain — sticky session MUST carry all!
+             (r-stage4
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   session-id: sid
+                   focus-paths: '("src/open.ss"))))
+             ;; Backtrack turn omits evidenceChain too — sticky evidenceChain MUST still refuse!
+             (r-stage4-bt
+              (gitops-review-flow-step
+               (.o context-digest: ctx
+                   session-id: sid
+                   focus-paths: '("src/sealed.ss")))))
+        (check-equal? (.get r-stage2 de-config-quint-discharged?) #t)
+        (check-equal? (.get r-stage2 de-config-lean-discharged?) #t)
+        ;; Stage 4 retains Quint + Lean discharged state and ob-itf discharged!
+        (check-equal? (.get r-stage4 de-config-quint-discharged?) #t)
+        (check-equal? (.get r-stage4 de-config-lean-discharged?) #t)
+        (check (and (member "ob-itf" (.get (.get r-stage4 ascent-overlay-evaluation) discharged-obligations)) #t) => #t)
+        (check-equal? (.get (.get r-stage4 progressive-library-mount) disclosed?) #f)
+        ;; Sticky evidenceChain refuses backtracking on Stage 4 even when omitted in request!
+        (check-equal? (.get r-stage4-bt choice-accepted?) #f)
+        (check (and (member "evidence-chain-backtrack-forbidden" (.get r-stage4-bt blockers)) #t) => #t)))))

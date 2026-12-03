@@ -240,3 +240,31 @@ fn nono_kernel_sandbox_confines_secrets_when_nono_is_installed() {
         }
     }
 }
+
+#[test]
+fn gerbil_sut_runner_allowlist_enforces_m3_isolation_and_safe_paths() {
+    let ok_run = parse_allowlisted_repro_argv(&json!({
+        "reproCommand": ["gerbil-sut", "run", "tests/repro_probe.ss"]
+    }));
+    assert!(ok_run.is_ok(), "gerbil-sut run <rel.ss> must be admitted: {ok_run:?}");
+
+    let ok_diff = parse_allowlisted_repro_argv(&json!({
+        "reproCommand": ["gerbil-sut", "diff-o0-o1", "tests/repro_o0_o1.ss"]
+    }));
+    assert!(ok_diff.is_ok(), "gerbil-sut diff-o0-o1 <rel.ss> must be admitted: {ok_diff:?}");
+
+    let bad_sub = parse_allowlisted_repro_argv(&json!({
+        "reproCommand": ["gerbil-sut", "eval", "tests/repro.ss"]
+    }));
+    assert!(bad_sub.is_err(), "unknown gerbil-sut subcommand must fail closed");
+
+    let bad_trav = parse_allowlisted_repro_argv(&json!({
+        "reproCommand": ["gerbil-sut", "diff-o0-o1", "../outside.ss"]
+    }));
+    assert!(bad_trav.is_err(), "path traversal in gerbil-sut must fail closed");
+
+    let bad_ext = parse_allowlisted_repro_argv(&json!({
+        "reproCommand": ["gerbil-sut", "run", "tests/repro.sh"]
+    }));
+    assert!(bad_ext.is_err(), "non-.ss input in gerbil-sut must fail closed");
+}

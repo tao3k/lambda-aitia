@@ -11,14 +11,11 @@ use serde_json::{Value, json};
 
 use crate::commit::{Result, err};
 
-use super::command::{parse_allowlisted_repro_argv, run_bounded_sandbox_cmd};
+use super::command::{parse_allowlisted_repro_argv, run_bounded_sandbox_cmd_with_limit};
+use super::limits::ReproSandboxLimits;
 use super::worktree::{
     IsolatedWorktreeGuard, inject_repro_test_file, validate_safe_identifier, validate_safe_rel_path,
 };
-
-const MAX_REPRO_TEST_BYTES: usize = 128 * 1024;
-const DEFAULT_REPRO_TIMEOUT_SECS: u64 = 60;
-const MAX_REPRO_TIMEOUT_SECS: u64 = 120;
 
 pub(crate) const TRACE_CONFORMANCE_RECEIPT_SCHEMA: &str =
     "lambda-aitia.trace-conformance-receipt.v1";
@@ -289,11 +286,12 @@ pub(crate) fn run_trace_conformance_sandbox(
         .as_str()
         .filter(|l| matches!(*l, "rust" | "go" | "scheme" | "ts" | "c" | "cpp" | "python"))
         .ok_or_else(|| err("TraceConformance requires valid `targetLang`"))?;
+    let limits = ReproSandboxLimits::from_request(req);
     let context_digest = req["contextDigest"].as_str().unwrap_or("");
     let timeout_secs = req["timeoutSecs"]
         .as_u64()
-        .unwrap_or(DEFAULT_REPRO_TIMEOUT_SECS)
-        .clamp(5, MAX_REPRO_TIMEOUT_SECS);
+        .unwrap_or(limits.default_timeout_secs)
+        .clamp(1, limits.max_timeout_secs);
     let min_steps = req["minTraceSteps"].as_u64().unwrap_or(2).clamp(1, 1000) as usize;
     let require_itf_value_alignment = req
         .get("requireItfValueAlignment")
@@ -332,13 +330,21 @@ pub(crate) fn run_trace_conformance_sandbox(
             .ok_or_else(|| {
                 err("TraceConformance with `traceProbePath` requires `traceProbeSource`")
             })?;
-        if probe_src.len() > MAX_REPRO_TEST_BYTES {
-            return Err(err("`traceProbeSource` exceeds 128 KiB limit"));
+        if probe_src.len() > limits.max_repro_test_bytes {
+            return Err(err(format!(
+                "`traceProbeSource` exceeds configured maxReproTestBytes ({}) limit",
+                limits.max_repro_test_bytes
+            )));
         }
         inject_repro_test_file(trace_wt.path(), &probe_rel, probe_src)?;
     }
 
-    let run = run_bounded_sandbox_cmd(&argv, trace_wt.path(), Duration::from_secs(timeout_secs))?;
+    let run = run_bounded_sandbox_cmd_with_limit(
+        &argv,
+        trace_wt.path(),
+        Duration::from_secs(timeout_secs),
+        limits.max_output_bytes,
+    )?;
     let probe_passed = run.exit_code == Some(0) && !run.timed_out;
     let eval = evaluate_runtime_ndjson_trace(
         &run.output_excerpt,

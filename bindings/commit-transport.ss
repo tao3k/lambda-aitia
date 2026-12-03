@@ -757,7 +757,47 @@
 (def (json-probe-descriptor (row :~ hash-table?))
   (.o branch: (or (hash-get row "branch") "")
       verdict: (or (hash-get row "verdict") "inconclusive")
-      detail: (or (hash-get row "detail") "")))
+      detail: (or (hash-get row "detail") "")
+      evidence-kind: (or (hash-get row "evidenceKind") "")
+      evidence-digest: (or (hash-get row "evidenceDigest") "")))
+
+(def (progress-review->json pr)
+  (hash (schema (.ref pr 'schema))
+        (totalScopeSubjects (.ref pr 'total-scope-subjects))
+        (coveredScopeSubjects (.ref pr 'covered-scope-subjects))
+        (sealedConfirmedCount (.ref pr 'sealed-confirmed-count))
+        (sealedWrongDirectionCount (.ref pr 'sealed-wrong-direction-count))
+        (staleReopenedCount (.ref pr 'stale-reopened-count))
+        (unexploredCount (.ref pr 'unexplored-count))
+        (weakEvidenceRejectedCount (.ref pr 'weak-evidence-rejected-count))
+        (backtrackViolationCount (.ref pr 'backtrack-violation-count))
+        (coveredLoc (.ref pr 'covered-loc))
+        (totalLoc (.ref pr 'total-loc))
+        (subjectCoveragePct (.ref pr 'subject-coverage-pct))
+        (locCoveragePct (.ref pr 'loc-coverage-pct))
+        (exitGateTargetPct (.ref pr 'exit-gate-target-pct))
+        (exitGateReached (.ref pr 'exit-gate-reached?))
+        (reviewPhaseDecision (.ref pr 'review-phase-decision))
+        (coveredSubjects (list->vector (.ref pr 'covered-subjects)))
+        (wrongDirectionSealed (list->vector (.ref pr 'wrong-direction-sealed)))
+        (staleReopened (list->vector (.ref pr 'stale-reopened)))
+        (unexploredFrontier (list->vector (.ref pr 'unexplored-frontier)))
+        (weakEvidenceRejected
+         (list->vector
+          (map (lambda (w)
+                 (hash (entryId (.ref w 'entry-id))
+                       (subject (.ref w 'subject))
+                       (reason (.ref w 'reason))))
+               (.ref pr 'weak-evidence-rejected))))
+        (backtrackViolations
+         (list->vector
+          (map (lambda (v)
+                 (hash (subject (.ref v 'subject))
+                       (sealedBy (.ref v 'sealed-by))
+                       (direction (.ref v 'direction))
+                       (witnessDigest (.ref v 'witness-digest))))
+               (.ref pr 'backtrack-violations))))
+        (actionAuthorized (.ref pr 'action-authorized?))))
 
 (def (ascent-choice-solution->json (sol :~ object?))
   (hash (schema (.get sol schema))
@@ -848,6 +888,8 @@
                       (ascentRulesOrg (hash (type "string") (description "Optional `.org` snippet containing `#+begin_src scheme :ascent-rules` blocks extracted natively via Orgize AST and evaluated by `gerbil-ascent` alongside the immutable Core Floor.")))
                       (activateModules (hash (type "array") (items (hash (type "string"))) (description "Optional list of exact DE module IDs chosen by the AI from `deMonitoringProjection.deCatalogMenu` to activate on demand (e.g. `[\"async-cancellation-and-backpressure\", \"bounded-cache-invariants\"]`).")))
                       (orgDossierDraft (hash (type "string") (description "Optional `.org` detection dossier draft authored by the LLM; mechanically validated via DE's native Orgize `:org-contract` engine + `de.rule-id-contract.v1` + `de.detection-dossier.v1` (locks IDs, Rule-ID -> Subdomain -> Profile -> DE_MODULE bindings, section skeleton, and PR01-PR09 keys).")))
+                      (evidenceChain (hash (type "object") (description "Optional monotonic Evidence-Chain & Progress Review state (`{priorEntries, subjectStates, candidateSubjects, requestedSubjects, subjectLocWeights, policy:{forbidBacktracking, requireStrongRefutationEvidence, exitGateTargetPct}}`). Mechanically refuses backtracking onto unchanged sealed subjects (`evidence-chain-backtrack-forbidden`), rejects prose-only wrong-direction refutations lacking a strong `sha256:<64-hex>` executable/formal witness (`wrong-direction-lacks-strong-evidence`), and emits quantitative `progressReview` burndown + finite `exitGateReached`.")))
+                      (strictRefutationEvidence (hash (type "boolean") (description "When true (or whenever `evidenceChain` is provided), every wrong-direction refutation (`probe` with `verdict=\"refutes\"`) MUST carry strong supporting evidence (`evidenceKind` + `sha256:<64-hex>` `evidenceDigest`) before closing a branch.")))
                       (reproWitnesses (hash (type "string") (description "Optional JSON array of machine-executed regression witness receipts evaluated by Aitia ASCENT")))
                       (reproWitnessSpecs (hash (type "string") (description "Optional JSON array of dual regression + baseline functional unit-test verification specs executed in isolated offline Git worktrees with static code-quality review (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted regression unit-test argv; use `go test -race -count=N` or Rust `loom`/`shuttle` for concurrency race checks), optional functionalCommand (allowlisted baseline unit-test argv verifying the candidate fix preserves normal behavior; optionally pair with functionalTestPath+functionalTestSource distinct from reproTestPath/patchPath when existing repo tests require unavailable hardware), reproTestPath, reproTestSource, and candidate fix via patchPath+patchSource or patchDiff}")))))
                (additionalProperties #t)))))
@@ -916,14 +958,15 @@
         '()))
      (else '()))))
 
-(def (formal-library-entry->json (e :~ object?))
+(def (formal-library-entry->json (e :~ object?) (verbose? #t))
   (let ((h (hash (modelId (.get e model-id))
                  (domainModule (.get e domain-module))
                  (quintModule (.get e quint-module))
                  (quintImportPath (.get e quint-import-path))
                  (leanModule (.get e lean-module))
-                 (invariants (list->vector (.get e invariants)))
-                 (summary (.get e summary)))))
+                 (invariants (list->vector (.get e invariants))))))
+    (when verbose?
+      (hash-put! h 'summary (.get e summary)))
     (when (and (object? e) (memq 'quint-role (.all-slots e)))
       (hash-put! h 'quintRole (sym-or-str->str (.ref e 'quint-role))))
     (when (and (object? e) (memq 'lean-role (.all-slots e)))
@@ -934,9 +977,9 @@
       (hash-put! h 'leanCoreBases (list->vector (.ref e 'lean-core-bases))))
     (when (and (object? e) (memq 'responsibility-bridge (.all-slots e)))
       (hash-put! h 'responsibilityBridge (sym-or-str->str (.ref e 'responsibility-bridge))))
-    (when (and (object? e) (memq 'quint-responsibility (.all-slots e)))
+    (when (and verbose? (object? e) (memq 'quint-responsibility (.all-slots e)))
       (hash-put! h 'quintResponsibility (.ref e 'quint-responsibility)))
-    (when (and (object? e) (memq 'lean-responsibility (.all-slots e)))
+    (when (and verbose? (object? e) (memq 'lean-responsibility (.all-slots e)))
       (hash-put! h 'leanResponsibility (.ref e 'lean-responsibility)))
     h))
 
@@ -985,7 +1028,7 @@
         #f))
      (else #f))))
 
-(def (de-monitoring-projection->json (dp :~ object?))
+(def (de-monitoring-projection->json (dp :~ object?) (emit-kit? #t))
   (let ((obj (hash (schema (.get dp schema))
                    (owner (symbol->string (.get dp owner)))
                    (activationMode (.get dp activation-mode))
@@ -999,7 +1042,8 @@
                    (activeTags (list->vector (.get dp active-tags)))
                    (requiredAspLenses (list->vector (.get dp required-asp-lenses)))
                    (formalLibraryEntries
-                    (list->vector (map formal-library-entry->json (.get dp formal-library-entries))))
+                    (list->vector (map (lambda (e) (formal-library-entry->json e emit-kit?))
+                                       (.get dp formal-library-entries))))
                    (adversarialObligations (list->vector (.get dp adversarial-obligations)))
                    (windows
                     (list->vector
@@ -1015,7 +1059,7 @@
                    (actionAuthorized (.get dp action-authorized?)))))
     (when (.get dp yuanxu-error)
       (hash-put! obj 'yuanxuError (.get dp yuanxu-error)))
-    (when (and (object? dp) (memq 'formal-method-dispatch (.all-slots dp)))
+    (when (and emit-kit? (object? dp) (memq 'formal-method-dispatch (.all-slots dp)))
       (let ((fmd (.ref dp 'formal-method-dispatch)))
         (when (list? fmd)
           (hash-put! obj 'formalMethodDispatch
@@ -1031,7 +1075,7 @@
         (hash-put! obj 'availableSubdomains (list->vector (.ref dp 'available-subdomains)))
         (hash-put! obj 'enabledSubdomains (list->vector (.ref dp 'enabled-subdomains)))
         (hash-put! obj 'disabledSubdomains (list->vector (.ref dp 'disabled-subdomains))))
-      (when (memq 'de-catalog-menu (.all-slots dp))
+      (when (and emit-kit? (memq 'de-catalog-menu (.all-slots dp)))
         (hash-put! obj 'deCatalogMenu
                    (list->vector
                     (map (lambda (m)
@@ -1238,6 +1282,9 @@
                   base-ref: (or (hash-get input "baseRef") "HEAD")
                   context-digest: ctx-digest
                   changed-paths: (optional-json-list input "changedPaths")
+                  focus-paths: (optional-json-list input "focusPaths")
+                  evidence-chain: (or (hash-get input "evidenceChain") (hash-get input "reviewProgress"))
+                  strict-refutation-evidence?: (eq? (hash-get input "strictRefutationEvidence") #t)
                   forbidden-prefixes: (optional-json-list input "forbiddenPrefixes")
                   required-lenses: (optional-json-list input "requiredLenses")
                   choice: (hash-get input "choice")
@@ -1329,6 +1376,10 @@
                                 (.ref res 'org-contract)))
              (org-dossier-val (and (memq 'org-dossier-validation (.all-slots res))
                                    (.ref res 'org-dossier-validation)))
+             (prog-rev (and (memq 'progress-review (.all-slots res))
+                            (.ref res 'progress-review)))
+             (weak-refuts (and (memq 'weak-refutations-rejected (.all-slots res))
+                               (.ref res 'weak-refutations-rejected)))
              (dyn-dag (.get res dynamic-dag-evaluation))
              (emit-kit? (.get res emit-teaching-kit?))
              (out
@@ -1385,7 +1436,7 @@
         (when dsl-g
           (hash-put! out 'dslGrammar (list->vector dsl-g)))
         (when de-proj
-          (hash-put! out 'deMonitoringProjection (de-monitoring-projection->json de-proj)))
+          (hash-put! out 'deMonitoringProjection (de-monitoring-projection->json de-proj emit-kit?)))
         (when de-cfg-res
           (hash-put! out 'deConfigResolution
                      (de-config-resolution->json de-cfg-res (and de-cfg-q-dis #t) (and de-cfg-l-dis #t))))
@@ -1414,6 +1465,16 @@
           (hash-put! out 'orgContract (org-contract->json org-contract)))
         (when org-dossier-val
           (hash-put! out 'orgDossierValidation (org-dossier-validation->json org-dossier-val)))
+        (when prog-rev
+          (hash-put! out 'progressReview (progress-review->json prog-rev)))
+        (when (and (list? weak-refuts) (pair? weak-refuts))
+          (hash-put! out 'weakRefutationsRejected
+                     (list->vector
+                      (map (lambda (w)
+                             (hash (branch (.ref w 'branch))
+                                   (reason (.ref w 'reason))
+                                   (detail (.ref w 'detail))))
+                           weak-refuts))))
         (when dyn-dag
           (hash-put! out 'dynamicDagEvaluation (dynamic-dag-evaluation->json dyn-dag)))
         (when sexp-t

@@ -8,6 +8,8 @@
 
 mod c_runner;
 mod command;
+mod gerbil_sut_runner;
+mod limits;
 mod repro_witness;
 mod trace_conformance;
 mod worktree;

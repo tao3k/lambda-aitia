@@ -19,8 +19,13 @@ use crate::commit::{Result, err};
 use super::c_runner::{
     C_SANITIZER_ENV, c_compiler_for_runner, is_c_test_runner, validate_c_test_argv,
 };
+use super::gerbil_sut_runner::{
+    is_gerbil_sut_runner, run_gerbil_sut_sandbox_cmd, validate_gerbil_sut_argv,
+};
 
-pub(super) const MAX_REPRO_OUTPUT_BYTES: usize = 8 * 1024;
+pub(super) const DEFAULT_REPRO_OUTPUT_BYTES: usize = 8 * 1024;
+#[cfg(test)]
+pub(super) const MAX_REPRO_OUTPUT_BYTES: usize = DEFAULT_REPRO_OUTPUT_BYTES;
 const MAX_SANDBOX_STREAM_CAPTURE_BYTES: usize = 256 * 1024;
 
 pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>, String)> {
@@ -81,11 +86,15 @@ pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>,
             sub.is_some_and(|s| s.ends_with(".ss"))
                 && !argv.iter().any(|a| a == "-e" || a == "--eval")
         }
+        "gerbil-sut" => {
+            validate_gerbil_sut_argv(&argv)?;
+            true
+        }
         _ => false,
     };
     if !admitted {
         return Err(err(format!(
-            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, pytest, bun test, ctest, cc-test, c++-test, zig test)",
+            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, gerbil-sut <run|diff-o0-o1> <file.ss>, pytest, bun test, ctest, cc-test, c++-test, zig test)",
             argv.join(" ")
         )));
     }
@@ -142,13 +151,18 @@ pub(super) fn classify_concurrency_oracle(argv: &[String]) -> ConcurrencyOracleM
     }
     let has_c_sanitizer =
         is_c_test_runner(bin) && argv.iter().any(|t| t.starts_with("-fsanitize="));
-    let race_detector_enabled = has_go_race || has_rust_loom_shuttle || has_c_sanitizer;
+    let is_gerbil_diff =
+        is_gerbil_sut_runner(bin) && argv.get(1).map(String::as_str) == Some("diff-o0-o1");
+    let race_detector_enabled =
+        has_go_race || has_rust_loom_shuttle || has_c_sanitizer || is_gerbil_diff;
     let kind = if has_go_race {
         "go-race"
     } else if has_rust_loom_shuttle {
         "rust-loom-shuttle"
     } else if has_c_sanitizer {
         "c-sanitizer"
+    } else if is_gerbil_diff {
+        "gerbil-sut-o0-o1-diff"
     } else if repeat_count.is_some_and(|n| n >= 2) {
         "stress-repeat"
     } else {
@@ -369,11 +383,26 @@ fn resolve_sandbox_build_cache_dirs(
     Ok((gocache, cargo_target, None))
 }
 
+#[cfg(test)]
 pub(super) fn run_bounded_sandbox_cmd(
     argv: &[String],
     cwd: &Path,
     timeout: Duration,
 ) -> Result<CommandOutcome> {
+    run_bounded_sandbox_cmd_with_limit(argv, cwd, timeout, DEFAULT_REPRO_OUTPUT_BYTES)
+}
+
+pub(super) fn run_bounded_sandbox_cmd_with_limit(
+    argv: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    max_output_bytes: usize,
+) -> Result<CommandOutcome> {
+    if let Some(bin) = argv.first().map(String::as_str)
+        && is_gerbil_sut_runner(bin)
+    {
+        return run_gerbil_sut_sandbox_cmd(argv, cwd, timeout, max_output_bytes);
+    }
     if let Some(bin) = argv.first().map(String::as_str)
         && is_c_test_runner(bin)
     {
@@ -389,12 +418,14 @@ pub(super) fn run_bounded_sandbox_cmd(
         compile_argv.push("-o".to_owned());
         compile_argv.push(bin_path.to_string_lossy().into_owned());
         let started = Instant::now();
-        let compile_out = run_bounded_sandbox_cmd_inner(
+        let compile_out = run_bounded_sandbox_cmd_inner_with_limit(
             &compile_argv,
             cwd,
             timeout,
             Some(build_dir.path()),
+            None,
             &[],
+            max_output_bytes,
         )?;
         if compile_out.timed_out || compile_out.exit_code != Some(0) {
             return Ok(compile_out);
@@ -404,23 +435,54 @@ pub(super) fn run_bounded_sandbox_cmd(
             .unwrap_or_else(|| Duration::from_secs(1))
             .max(Duration::from_secs(1));
         let exec_argv = vec![bin_path.to_string_lossy().into_owned()];
-        return run_bounded_sandbox_cmd_inner(
+        return run_bounded_sandbox_cmd_inner_with_limit(
             &exec_argv,
             cwd,
             remaining,
             Some(build_dir.path()),
+            None,
             C_SANITIZER_ENV,
+            max_output_bytes,
         );
     }
-    run_bounded_sandbox_cmd_inner(argv, cwd, timeout, None, &[])
+    run_bounded_sandbox_cmd_inner_with_limit(
+        argv,
+        cwd,
+        timeout,
+        None,
+        None,
+        &[],
+        max_output_bytes,
+    )
 }
 
-fn run_bounded_sandbox_cmd_inner(
+pub(super) fn run_bounded_sandbox_cmd_inner(
     argv: &[String],
     cwd: &Path,
     timeout: Duration,
     extra_allow_dir: Option<&Path>,
+    extra_ro_dir: Option<&Path>,
     extra_env: &[(&str, &str)],
+) -> Result<CommandOutcome> {
+    run_bounded_sandbox_cmd_inner_with_limit(
+        argv,
+        cwd,
+        timeout,
+        extra_allow_dir,
+        extra_ro_dir,
+        extra_env,
+        DEFAULT_REPRO_OUTPUT_BYTES,
+    )
+}
+
+pub(super) fn run_bounded_sandbox_cmd_inner_with_limit(
+    argv: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    extra_allow_dir: Option<&Path>,
+    extra_ro_dir: Option<&Path>,
+    extra_env: &[(&str, &str)],
+    max_output_bytes: usize,
 ) -> Result<CommandOutcome> {
     let require_nono = std::env::var("AITIA_REQUIRE_NONO").as_deref() == Ok("1");
     let nono_bin = resolve_nono_binary();
@@ -455,6 +517,9 @@ fn run_bounded_sandbox_cmd_inner(
         }
         if let Some(extra_dir) = extra_allow_dir {
             c.arg("--allow").arg(extra_dir);
+        }
+        if let Some(ro_dir) = extra_ro_dir {
+            c.arg("--read").arg(ro_dir);
         }
         for ro_dir in collect_nono_readonly_toolchain_dirs() {
             c.arg("--read").arg(ro_dir);
@@ -559,7 +624,7 @@ fn run_bounded_sandbox_cmd_inner(
     let output_digest = crate::source_tree::sha256(&combined);
     let excerpt: String = String::from_utf8_lossy(&combined)
         .chars()
-        .take(MAX_REPRO_OUTPUT_BYTES)
+        .take(max_output_bytes)
         .collect();
     Ok(CommandOutcome {
         exit_code: status.code(),

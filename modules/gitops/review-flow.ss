@@ -23,6 +23,8 @@
         (only-in :gerbil/core string-contains string-join string-suffix?)
         (only-in :std/list/list delete-duplicates/hash filter filter-map)
         (only-in :gerbil-ascent/program/api
+                 relational-program
+                 gerbil-ascent-evaluate-program
                  relational-choice-program
                  relational-choice-solve
                  relational-program-query)
@@ -32,6 +34,8 @@
 
 (export FunflowChoiceBranch.
         FunflowReviewFrontier.
+        strong-refutation-evidence?
+        evaluate-coding-review-progress
         parse-review-plan-sexp
         recommend-de-formal-models
         gitops-review-tool-schema
@@ -97,8 +101,11 @@
 
 (def (sticky-session-update! (session-id :~ nullable-string?)
                              (update-de? : :boolean) cfg-org cfg-sexp cfg-json
-                             (update-ascent? : :boolean) asc-org asc-sexp)
-  (when (and (non-empty-string? session-id) (or update-de? update-ascent?))
+                             (update-ascent? : :boolean) asc-org asc-sexp
+                             (new-observed-ev '())
+                             (new-evidence-chain #f))
+  (when (and (non-empty-string? session-id)
+             (or update-de? update-ascent? (pair? new-observed-ev) new-evidence-chain))
     (with-lock +review-sticky-mutex+
       (lambda ()
         (when (and (>= (hash-length +review-sticky-table+) +review-sticky-max-entries+)
@@ -110,12 +117,17 @@
                (next-cfg-json (if update-de? cfg-json (and prev (hash-get prev 'cfg-json))))
                (next-asc-org (if update-ascent? asc-org (and prev (hash-get prev 'asc-org))))
                (next-asc-sexp (if update-ascent? asc-sexp (and prev (hash-get prev 'asc-sexp))))
+               (prev-ev (or (and prev (hash-get prev 'observed-ev)) '()))
+               (next-ev (delete-duplicates/hash (append prev-ev new-observed-ev)))
+               (next-ev-chain (or new-evidence-chain (and prev (hash-get prev 'evidence-chain))))
                (rec (make-hash-table)))
           (hash-put! rec 'cfg-org next-cfg-org)
           (hash-put! rec 'cfg-sexp next-cfg-sexp)
           (hash-put! rec 'cfg-json next-cfg-json)
           (hash-put! rec 'asc-org next-asc-org)
           (hash-put! rec 'asc-sexp next-asc-sexp)
+          (hash-put! rec 'observed-ev next-ev)
+          (hash-put! rec 'evidence-chain next-ev-chain)
           (hash-put! +review-sticky-table+ session-id rec))))))
 
 (def (rule-packs-cache-key (packs :~ list?)) => :list
@@ -313,15 +325,63 @@
           (source-mode := "ephemeral-ai-proposed")
           (rules := rules)))))
 
+(def +strong-refutation-evidence-kinds+
+  '("differential-o0-o1"
+    "compiler-rejection"
+    "quint-soundness-invariant"
+    "lean-soundness-theorem"
+    "native-unit-test-probe"
+    "aitia-9layer-witness"
+    "certified-dossier"
+    "git-blob-unchanged"))
+
+(def (%review-hex-char? ch)
+  (or (and (char>=? ch #\0) (char<=? ch #\9))
+      (and (char>=? ch #\a) (char<=? ch #\f))
+      (and (char>=? ch #\A) (char<=? ch #\F))))
+
+(def (%review-strong-sha256? x)
+  (and (string? x)
+       (>= (string-length x) 71)
+       (string=? (substring x 0 7) "sha256:")
+       (let loop ((i 7) (n (string-length x)))
+         (cond
+          ((>= i n) #t)
+          ((%review-hex-char? (string-ref x i)) (loop (+ i 1) n))
+          (else #f)))))
+
+(def (strong-refutation-evidence? kind digest)
+  (and (%review-strong-sha256? digest)
+       (if (member (string-downcase (sym->str kind)) +strong-refutation-evidence-kinds+) #t #f)))
+
 (def (parse-sexp-probe form)
+  ;; Supports:
+  ;;   (probe "<branch>" supports|refutes|inconclusive "<detail>")
+  ;;   (probe "<branch>" refutes "<detail>" (evidence-kind "differential-o0-o1") (evidence-digest "sha256:..."))
   (if (not (and (pair? form) (eq? (car form) 'probe) (>= (length form) 3)))
     #f
-    (let ((branch (sym->str (cadr form)))
-          (verdict (sym->str (caddr form)))
-          (detail (if (>= (length form) 4) (sym->str (cadddr form)) "")))
+    (let* ((branch (sym->str (cadr form)))
+           (verdict (sym->str (caddr form)))
+           (rest (cdddr form))
+           (detail "")
+           (ev-kind "")
+           (ev-digest ""))
+      (for-each
+       (lambda (item)
+         (cond
+          ((and (pair? item) (pair? (cdr item)))
+           (case (car item)
+             ((evidence-kind kind) (set! ev-kind (sym->str (cadr item))))
+             ((evidence-digest witness-digest digest) (set! ev-digest (sym->str (cadr item))))
+             ((detail) (set! detail (sym->str (cadr item))))))
+          ((and (equal? detail "") (or (string? item) (symbol? item)))
+           (set! detail (sym->str item)))))
+       rest)
       (.o (branch := branch)
           (verdict := verdict)
-          (detail := detail)))))
+          (detail := detail)
+          (evidence-kind := ev-kind)
+          (evidence-digest := ev-digest)))))
 
 (def (parse-sexp-formal-model form (ctx-digest : :string))
   ;; (formal-model "<id>" (mode "upstream-library-reuse") (library "@deterministic-engineering/quint-models") (resolver-digest "sha256:...") (countermodel-verified #t) (proof-clean #t) (passed #t) (sidecar-vault #t))
@@ -484,12 +544,265 @@
               (failed-checks := (reverse failed-checks))
               (dep-edges := (reverse dep-edges))))))))
 
+;; ── Stratified ASCENT Coding-Review Progress, No-Backtracking & Strong-Evidence Gate ──
+
+(def (%review-sorted-unique-strings xs)
+  (list-sort string<? (delete-duplicates/hash (filter non-empty-string? xs))))
+
+(def (%review-index-strings items)
+  (let* ((uniq (%review-sorted-unique-strings items))
+         (str->i (make-hash-table))
+         (i->str (make-vector (length uniq))))
+    (let loop ((i 0) (rest uniq))
+      (when (pair? rest)
+        (hash-put! str->i (car rest) i)
+        (vector-set! i->str i (car rest))
+        (loop (+ i 1) (cdr rest))))
+    (values str->i i->str)))
+
+(def (%review-hash-or-slot obj str-key sym-key default)
+  (cond
+   ((hash-table? obj)
+    (if (hash-key? obj str-key) (hash-get obj str-key) default))
+   ((object? obj)
+    (opt-slot obj sym-key default))
+   (else default)))
+
+(def (%review-listify raw)
+  (cond
+   ((list? raw) raw)
+   ((vector? raw) (vector->list raw))
+   (else '())))
+
+(def (%review-entry-weak-code entry req-strong-refut? req-strong-all?)
+  ;; 0=strong, 1=weak-prose-only, 2=missing-strong-witness-digest, 3=unrecognized-evidence-kind
+  (let* ((status-str (string-downcase (sym->str (%review-hash-or-slot entry "status" 'status "verified"))))
+         (dir-raw (%review-hash-or-slot entry "direction" 'direction #f))
+         (dir-str (if dir-raw
+                    (string-downcase (sym->str dir-raw))
+                    (if (member status-str '("refuted-sound" "wrong-direction-refuted" "wrong-direction"))
+                      "wrong-direction-refuted"
+                      "verified")))
+         (strg-str (string-downcase (sym->str (%review-hash-or-slot entry "evidenceStrength" 'evidence-strength "strong-executable"))))
+         (evk-str (string-downcase (sym->str (%review-hash-or-slot entry "evidenceKind" 'evidence-kind "certified-dossier"))))
+         (wdig (sym->str (%review-hash-or-slot entry "witnessDigest" 'witness-digest "")))
+         (wrong-dir? (equal? dir-str "wrong-direction-refuted"))
+         (needs-witness? (or req-strong-all? (and wrong-dir? req-strong-refut?)))
+         (strong-strg? (if (member strg-str '("strong-executable" "strong-formal" "strong-dual")) #t #f)))
+    (values
+     wrong-dir?
+     dir-str
+     evk-str
+     wdig
+     (cond
+      ((not strong-strg?) 1)
+      ((and needs-witness? (not (%review-strong-sha256? wdig))) 2)
+      ((and needs-witness? (not (member evk-str +strong-refutation-evidence-kinds+))) 3)
+      (else 0)))))
+
+(def (evaluate-coding-review-progress ev-chain fallback-requested-subjects)
+  (let* ((prior-raw (%review-listify (%review-hash-or-slot ev-chain "priorEntries" 'prior-entries '())))
+         (state-raw (%review-listify (%review-hash-or-slot ev-chain "subjectStates" 'subject-states '())))
+         (cand-raw (filter non-empty-string?
+                           (map sym->str (%review-listify (%review-hash-or-slot ev-chain "candidateSubjects" 'candidate-subjects '())))))
+         (req-explicit (filter non-empty-string?
+                               (map sym->str (%review-listify (%review-hash-or-slot ev-chain "requestedSubjects" 'requested-subjects '())))))
+         (requested-subjects (if (pair? req-explicit)
+                               req-explicit
+                               (filter non-empty-string? fallback-requested-subjects)))
+         (loc-raw (%review-hash-or-slot ev-chain "subjectLocWeights" 'subject-loc-weights #f))
+         (pol-raw (%review-hash-or-slot ev-chain "policy" 'policy #f))
+         (skip-covered? (if pol-raw (not (eq? (%review-hash-or-slot pol-raw "skipCoveredUnchanged" 'skip-covered-unchanged? #t) #f)) #t))
+         (reopen-change? (if pol-raw (not (eq? (%review-hash-or-slot pol-raw "reopenOnDigestChange" 'reopen-on-digest-change? #t) #f)) #t))
+         (reopen-dirty? (if pol-raw (not (eq? (%review-hash-or-slot pol-raw "reopenOnDirty" 'reopen-on-dirty? #t) #f)) #t))
+         (forbid-backtrack? (if pol-raw (not (eq? (%review-hash-or-slot pol-raw "forbidBacktracking" 'forbid-backtracking? #t) #f)) #t))
+         (req-strong-refut? (if pol-raw (not (eq? (%review-hash-or-slot pol-raw "requireStrongRefutationEvidence" 'require-strong-refutation-evidence? #t) #f)) #t))
+         (req-strong-all? (if pol-raw (eq? (%review-hash-or-slot pol-raw "requireStrongEvidenceForAll" 'require-strong-evidence-for-all? #f) #t) #f))
+         (exit-target
+          (let ((raw (and pol-raw (%review-hash-or-slot pol-raw "exitGateTargetPct" 'exit-gate-target-pct 90))))
+            (if (and (exact-integer? raw) (>= raw 1) (<= raw 100)) raw 90)))
+         (all-subjects
+          (append (map (lambda (e) (sym->str (%review-hash-or-slot e "subject" 'subject ""))) prior-raw)
+                  (map (lambda (s) (sym->str (%review-hash-or-slot s "subject" 'subject ""))) state-raw)
+                  cand-raw
+                  requested-subjects))
+         (all-eids (map (lambda (e) (sym->str (%review-hash-or-slot e "entryId" 'entry-id "prior"))) prior-raw))
+         (all-digests
+          (filter non-empty-string?
+                  (append (map (lambda (e) (sym->str (%review-hash-or-slot e "recordedDigest" 'recorded-digest ""))) prior-raw)
+                          (map (lambda (s) (sym->str (%review-hash-or-slot s "currentDigest" 'current-digest ""))) state-raw)))))
+    (let-values (((subj->i i->subj) (%review-index-strings all-subjects))
+                 ((eid->i i->eid) (%review-index-strings all-eids))
+                 ((dig->i _i->dig) (%review-index-strings all-digests)))
+      (let* ((loc-tbl (make-hash-table))
+             (entry-meta (make-hash-table))
+             (_fill-loc
+              (begin
+                (for-each (lambda (e)
+                            (let ((s (sym->str (%review-hash-or-slot e "subject" 'subject "")))
+                                  (w (%review-hash-or-slot e "locWeight" 'loc-weight 1)))
+                              (when (and (non-empty-string? s) (exact-integer? w) (> w 1))
+                                (hash-put! loc-tbl s w))))
+                          prior-raw)
+                (for-each (lambda (s)
+                            (let ((subj (sym->str (%review-hash-or-slot s "subject" 'subject "")))
+                                  (w (%review-hash-or-slot s "locWeight" 'loc-weight 1)))
+                              (when (and (non-empty-string? subj) (exact-integer? w) (> w 0)
+                                         (or (> w 1) (not (hash-get loc-tbl subj))))
+                                (hash-put! loc-tbl subj w))))
+                          state-raw)
+                (when (hash-table? loc-raw)
+                  (hash-for-each (lambda (k v)
+                                   (when (and (string? k) (exact-integer? v) (> v 0))
+                                     (hash-put! loc-tbl k v)))
+                                 loc-raw))))
+             (weight-of (lambda (s) (or (hash-get loc-tbl s) 1)))
+             (dig-idx (lambda (d) (if (non-empty-string? d) (hash-ref dig->i d) -1)))
+             (prior-rows
+              (filter-map
+               (lambda (e)
+                 (let ((eid (sym->str (%review-hash-or-slot e "entryId" 'entry-id "prior")))
+                       (subj (sym->str (%review-hash-or-slot e "subject" 'subject "")))
+                       (rdig (sym->str (%review-hash-or-slot e "recordedDigest" 'recorded-digest ""))))
+                   (and (non-empty-string? subj)
+                        (let-values (((wrong-dir? dir-str evk-str wdig weak-rc)
+                                      (%review-entry-weak-code e req-strong-refut? req-strong-all?)))
+                          (hash-put! entry-meta (list eid subj) (list dir-str evk-str wdig))
+                          (list (hash-ref eid->i eid)
+                                (hash-ref subj->i subj)
+                                (dig-idx rdig)
+                                (if wrong-dir? 1 0)
+                                weak-rc)))))
+               prior-raw))
+             (state-rows
+              (filter-map
+               (lambda (s)
+                 (let ((subj (sym->str (%review-hash-or-slot s "subject" 'subject "")))
+                       (cdig (sym->str (%review-hash-or-slot s "currentDigest" 'current-digest "")))
+                       (dirty? (eq? (%review-hash-or-slot s "dirty" 'dirty? #f) #t)))
+                   (and (non-empty-string? subj)
+                        (list (hash-ref subj->i subj) (dig-idx cdig) (if dirty? 1 0)))))
+               state-raw))
+             (cand-rows (map (lambda (s) (list (hash-ref subj->i s))) (%review-sorted-unique-strings cand-raw)))
+             (req-rows (map (lambda (s) (list (hash-ref subj->i s))) (%review-sorted-unique-strings requested-subjects)))
+             (eq-dig-rows
+              (let loop ((i 0) (n (vector-length _i->dig)) (acc '()))
+                (if (>= i n) acc (loop (+ i 1) n (cons (list i i) acc)))))
+             (flag-rows
+              (append (if skip-covered? '((1)) '())
+                      (if reopen-change? '((2)) '())
+                      (if reopen-dirty? '((3)) '())
+                      (if forbid-backtrack? '((4)) '())))
+             (ascent-res
+              (gerbil-ascent-evaluate-program
+               (relational-program
+                (relation prior-entry (eid subj rec-dig dir-code weak-rc) prior-rows)
+                (relation subject-state (subj cur-dig dirty-bit) state-rows)
+                (relation candidate (subj) cand-rows)
+                (relation requested-subject (subj) req-rows)
+                (relation equal-digest (d1 d2) eq-dig-rows)
+                (relation policy-flag (flag) flag-rows)
+                (relation has-state (subj))
+                (relation strong-entry (eid subj rec-dig dir-code))
+                (relation weak-evidence-entry (eid subj weak-rc))
+                (relation stale-entry (eid subj reason-code))
+                (relation covered-entry (eid subj))
+                (relation wrong-direction-entry (eid subj))
+                (relation covered-subject (subj))
+                (relation stale-subject (subj))
+                (relation backtrack-violation (subj eid))
+                (relation unexplored-subject (subj))
+                (rule (has-state ?subj) (subject-state ?subj ?cur ?dirty))
+                (rule (strong-entry ?eid ?subj ?rec ?dir) (prior-entry ?eid ?subj ?rec ?dir 0))
+                (rule (weak-evidence-entry ?eid ?subj 1) (prior-entry ?eid ?subj ?rec ?dir 1))
+                (rule (weak-evidence-entry ?eid ?subj 2) (prior-entry ?eid ?subj ?rec ?dir 2))
+                (rule (weak-evidence-entry ?eid ?subj 3) (prior-entry ?eid ?subj ?rec ?dir 3))
+                (rule (stale-entry ?eid ?subj 1) (strong-entry ?eid ?subj ?rec ?dir) (not (has-state ?subj)))
+                (rule (stale-entry ?eid ?subj 2) (policy-flag 3) (strong-entry ?eid ?subj ?rec ?dir) (subject-state ?subj ?cur 1))
+                (rule (stale-entry ?eid ?subj 3) (policy-flag 2) (strong-entry ?eid ?subj ?rec ?dir) (subject-state ?subj ?cur ?dirty) (not (equal-digest ?rec ?cur)))
+                (rule (covered-entry ?eid ?subj) (policy-flag 1) (strong-entry ?eid ?subj ?rec ?dir) (subject-state ?subj ?cur 0) (equal-digest ?rec ?cur))
+                (rule (covered-entry ?eid ?subj) (policy-flag 1) (not (policy-flag 3)) (strong-entry ?eid ?subj ?rec ?dir) (subject-state ?subj ?cur 1) (equal-digest ?rec ?cur))
+                (rule (wrong-direction-entry ?eid ?subj) (covered-entry ?eid ?subj) (strong-entry ?eid ?subj ?rec 1))
+                (rule (covered-subject ?subj) (covered-entry ?eid ?subj))
+                (rule (stale-subject ?subj) (stale-entry ?eid ?subj ?rc))
+                (rule (backtrack-violation ?subj ?eid) (policy-flag 4) (requested-subject ?subj) (covered-entry ?eid ?subj) (not (stale-subject ?subj)))
+                (rule (unexplored-subject ?subj) (candidate ?subj) (not (covered-subject ?subj)) (not (stale-subject ?subj)))
+                (limits 8192 4096 8192))))
+             (rows-of (.ref ascent-res 'rows-of))
+             (covered-subjects (%review-sorted-unique-strings (map (lambda (r) (vector-ref i->subj (car r))) (rows-of 'covered-subject))))
+             (wrong-dir-subjects (%review-sorted-unique-strings (map (lambda (r) (vector-ref i->subj (cadr r))) (rows-of 'wrong-direction-entry))))
+             (stale-subjects (%review-sorted-unique-strings (map (lambda (r) (vector-ref i->subj (car r))) (rows-of 'stale-subject))))
+             (unexplored-subjects (%review-sorted-unique-strings (map (lambda (r) (vector-ref i->subj (car r))) (rows-of 'unexplored-subject))))
+             (weak-entries
+              (map (lambda (r)
+                     (let* ((eid (vector-ref i->eid (car r)))
+                            (subj (vector-ref i->subj (cadr r)))
+                            (wrc (caddr r))
+                            (reason (cond ((= wrc 1) "weak-prose-only")
+                                          ((= wrc 2) "missing-strong-witness-digest")
+                                          (else "unrecognized-evidence-kind"))))
+                       (.o (entry-id := eid) (subject := subj) (reason := reason))))
+                   (rows-of 'weak-evidence-entry)))
+             (backtrack-list
+              (map (lambda (r)
+                     (let* ((subj (vector-ref i->subj (car r)))
+                            (eid (vector-ref i->eid (cadr r)))
+                            (meta (or (hash-get entry-meta (list eid subj)) '("verified" "" ""))))
+                       (.o (subject := subj) (sealed-by := eid) (direction := (car meta)) (witness-digest := (caddr meta)))))
+                   (rows-of 'backtrack-violation)))
+             (scope-subjects (%review-sorted-unique-strings (if (pair? cand-raw) cand-raw all-subjects)))
+             (scope-covered (filter (lambda (s) (and (member s covered-subjects) (not (member s stale-subjects)))) scope-subjects))
+             (confirmed-subjects (filter (lambda (s) (not (member s wrong-dir-subjects))) covered-subjects))
+             (sum-loc (lambda (xs) (foldl (lambda (s acc) (+ acc (weight-of s))) 0 xs)))
+             (total-loc (sum-loc scope-subjects))
+             (covered-loc (sum-loc scope-covered))
+             (total-cnt (length scope-subjects))
+             (cov-cnt (length scope-covered))
+             (subj-pct (if (<= total-cnt 0) 100 (quotient (* cov-cnt 100) total-cnt)))
+             (loc-pct (if (<= total-loc 0) 100 (quotient (* covered-loc 100) total-loc)))
+             (exit-reached?
+              (and (> total-cnt 0)
+                   (>= loc-pct exit-target)
+                   (null? stale-subjects)
+                   (null? weak-entries)
+                   (null? backtrack-list)))
+             (decision
+              (cond
+               ((pair? backtrack-list) "refused-backtrack")
+               ((pair? weak-entries) "refused-weak-evidence")
+               (exit-reached? "exit-gate-reached")
+               (else "advance-unexplored-frontier"))))
+        (.o (schema := "lambda-aitia.coding-review-progress.v1")
+            (total-scope-subjects := total-cnt)
+            (covered-scope-subjects := cov-cnt)
+            (sealed-confirmed-count := (length confirmed-subjects))
+            (sealed-wrong-direction-count := (length wrong-dir-subjects))
+            (stale-reopened-count := (length stale-subjects))
+            (unexplored-count := (length unexplored-subjects))
+            (weak-evidence-rejected-count := (length weak-entries))
+            (backtrack-violation-count := (length backtrack-list))
+            (covered-loc := covered-loc)
+            (total-loc := total-loc)
+            (subject-coverage-pct := subj-pct)
+            (loc-coverage-pct := loc-pct)
+            (exit-gate-target-pct := exit-target)
+            (exit-gate-reached? := exit-reached?)
+            (review-phase-decision := decision)
+            (covered-subjects := covered-subjects)
+            (wrong-direction-sealed := wrong-dir-subjects)
+            (stale-reopened := stale-subjects)
+            (unexplored-frontier := unexplored-subjects)
+            (weak-evidence-rejected := weak-entries)
+            (backtrack-violations := backtrack-list)
+            (action-authorized? := #f))))))
+
 ;; ── Native Lean-Verified `gerbil-ascent` Finite-Choice Solver ──────────────
 
 (def (solve-review-finite-choice
       ctx-digest (diff-res :~ object?) (ascent-res :~ object?)
       (open-branches :~ list?) (refuted-branches :~ list?) (probes :~ list?)
-      (human-approved? : :boolean) (plan-floor-violation? : :boolean))
+      (human-approved? : :boolean) (plan-floor-violation? : :boolean)
+      (strict-refutation-evidence? #f))
   (let* ((cut-sym (as-sym (if (non-empty-string? ctx-digest)
                             (string-append "cut:" ctx-digest)
                             "cut:live")))
@@ -497,19 +810,53 @@
          (staged-bad? (> (.get diff-res staged-findings-count) 0))
          (ascent-proven? (and (.get ascent-res admissible?)
                               (equal? (.get ascent-res epistemic-status) "Proven")))
-         (probe-refuted
+         (strong-probe-refuted
           (filter-map (lambda (p)
                         (and (equal? (opt-slot p 'verdict "") "refutes")
-                             (let ((b (opt-slot p 'branch "")))
-                               (and (non-empty-string? b) b))))
+                             (let ((b (opt-slot p 'branch ""))
+                                   (k (opt-slot p 'evidence-kind ""))
+                                   (d (opt-slot p 'evidence-digest "")))
+                               (and (non-empty-string? b)
+                                    (or (not strict-refutation-evidence?)
+                                        (strong-refutation-evidence? k d))
+                                    b))))
                       probes))
+         (weak-probe-refuted
+          (if (not strict-refutation-evidence?)
+            '()
+            (filter-map (lambda (p)
+                          (and (equal? (opt-slot p 'verdict "") "refutes")
+                               (let ((b (opt-slot p 'branch ""))
+                                     (k (opt-slot p 'evidence-kind ""))
+                                     (d (opt-slot p 'evidence-digest "")))
+                                 (and (non-empty-string? b)
+                                      (not (strong-refutation-evidence? k d))
+                                      (.o (branch := b)
+                                          (reason := "wrong-direction-refutation-missing-strong-sha256-evidence")
+                                          (detail := (opt-slot p 'detail "")))))))
+                        probes)))
+         (weak-bare-refuted
+          (if (not strict-refutation-evidence?)
+            '()
+            (filter-map (lambda (b)
+                          (and (non-empty-string? b)
+                               (not (member b strong-probe-refuted))
+                               (.o (branch := b)
+                                   (reason := "bare-refuted-branch-without-strong-probe-witness")
+                                   (detail := ""))))
+                        refuted-branches)))
+         (weak-refutations (append weak-probe-refuted weak-bare-refuted))
          (probe-supported
           (filter-map (lambda (p)
                         (and (equal? (opt-slot p 'verdict "") "supports")
                              (let ((b (opt-slot p 'branch "")))
                                (and (non-empty-string? b) b))))
                       probes))
-         (all-refuted (delete-duplicates/hash (append refuted-branches probe-refuted)))
+         (all-refuted
+          (delete-duplicates/hash
+           (if strict-refutation-evidence?
+             strong-probe-refuted
+             (append refuted-branches strong-probe-refuted))))
          (effective-open
           (cond
            ((pair? open-branches) (delete-duplicates/hash open-branches))
@@ -604,6 +951,7 @@
         (worlds := worlds)
         (open-branches-offered := effective-open)
         (refuted-branches := all-refuted)
+        (weak-refutations-rejected := weak-refutations)
         (supported-branches := probe-supported)
         (action-authorized? := #f))))
 
@@ -617,6 +965,7 @@
     "attach-formal-evidence"
     "inspect-causal-detail"
     "inspect-formal-guide"
+    "complete-exit-gate-review"
     "request-human-disposition"))
 
 (def +review-plan-dsl-grammar+
@@ -950,7 +1299,12 @@
          (merged-formal-models-early
           (append (opt-slot input 'formal-models '())
                   (if parsed-plan (.get parsed-plan formal-models) '())))
-         (observed-overlay-evidence
+         (req-evidence-chain (opt-slot input 'evidence-chain #f))
+         (effective-evidence-chain
+          (or req-evidence-chain (and sticky-entry (hash-get sticky-entry 'evidence-chain))))
+         (sticky-prior-ev
+          (or (and sticky-entry (hash-get sticky-entry 'observed-ev)) '()))
+         (current-observed-overlay-evidence
           (let* ((evs '())
                  (has-qnt-pass?
                   (pair? (filter (lambda (m)
@@ -992,6 +1346,8 @@
                                           merged-formal-models-early)
                               evs)))
             (delete-duplicates/hash evs)))
+         (observed-overlay-evidence
+          (delete-duplicates/hash (append sticky-prior-ev current-observed-overlay-evidence)))
          (ascent-overlay
           ((.get DeVerificationMonitoring evaluate-ai-ascent-overlay)
            rules-org: raw-ascent-rules-org
@@ -1001,15 +1357,18 @@
            observed-evidence: observed-overlay-evidence))
          (ascent-overlay-valid? (and (.ref ascent-overlay 'valid?)
                                      (.ref ascent-overlay 'anti-downgrade-intact?)))
-         ;; Persist ONLY newly submitted, machine-validated AI declarations into the
-         ;; pure-Scheme per-session sticky store (fail-closed: rejected configs never cache).
+         ;; Persist ONLY newly submitted, machine-validated AI declarations,
+         ;; machine-verified formal/repro evidence IDs, and explicit evidenceChain
+         ;; into the pure-Scheme per-session sticky store (fail-closed).
          (_sticky-persist
           (sticky-session-update!
            session-id
            (if (and req-has-de-config? de-config-valid?) #t #f)
            req-de-config-org req-de-config-sexp req-de-config-json
            (if (and req-has-ascent-rules? ascent-overlay-valid?) #t #f)
-           req-ascent-rules-org req-ascent-rules-sexp))
+           req-ascent-rules-org req-ascent-rules-sexp
+           current-observed-overlay-evidence
+           req-evidence-chain))
          (combined-config-subs
           (delete-duplicates/hash
            (append de-config-enabled-subs
@@ -1117,19 +1476,41 @@
                (pending-oracles := (append (opt-slot input 'pending-oracles '()) failed-checks))
                (coordinator-claimed-admit? := (and (opt-slot input 'coordinator-claimed-admit? #f) #t)))))
          (human-approved? (and (opt-slot input 'human-approved? #f) #t))
+         (raw-evidence-chain effective-evidence-chain)
+         (focus-paths-in (opt-slot input 'focus-paths '()))
+         (progress-review
+          (and raw-evidence-chain
+               (evaluate-coding-review-progress raw-evidence-chain focus-paths-in)))
+         (strict-refut?
+          (or (eq? (opt-slot input 'strict-refutation-evidence? #f) #t)
+              (and progress-review #t)))
+         (backtrack-violations
+          (if progress-review (.ref progress-review 'backtrack-violations) '()))
+         (weak-chain-entries
+          (if progress-review (.ref progress-review 'weak-evidence-rejected) '()))
          (choice-sol
           (solve-review-finite-choice
            ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved?
            (or plan-floor-violation? (not plan-valid?) (not yuanxu-valid?)
-               (not dyn-dag-admitted?) (not de-config-valid?) (not ascent-overlay-valid?))))
+               (not dyn-dag-admitted?) (not de-config-valid?) (not ascent-overlay-valid?)
+               (pair? backtrack-violations) (pair? weak-chain-entries))
+           strict-refut?))
+         (weak-probe-refutations (.ref choice-sol 'weak-refutations-rejected))
+         (progress-gate-ok?
+          (and (null? backtrack-violations)
+               (null? weak-chain-entries)
+               (null? weak-probe-refutations)))
+         (exit-gate-reached?
+          (and progress-review (.ref progress-review 'exit-gate-reached?) (null? weak-probe-refutations) #t))
          (tc (.get diff-res temporal-causality))
          (competing-hyps (.get tc competing-hypotheses))
          (epistemic-status (if (and plan-valid? yuanxu-valid? dyn-dag-admitted?
-                                    de-config-valid? ascent-overlay-valid?)
+                                    de-config-valid? ascent-overlay-valid? progress-gate-ok?)
                              (.get ascent-res epistemic-status)
                              "Refuted"))
          (admissible? (and plan-valid? yuanxu-valid? dyn-dag-admitted?
-                           de-config-valid? ascent-overlay-valid? (.get ascent-res admissible?)))
+                           de-config-valid? ascent-overlay-valid? progress-gate-ok?
+                           (.get ascent-res admissible?)))
          (staged-clean? (= (.get diff-res staged-findings-count) 0))
          (world-count (.get choice-sol world-count))
          (unique-fenced-world?
@@ -1233,10 +1614,48 @@
               (and is-turn1-discovery?
                    (or (not requested-choice) (equal? requested-choice "discover")))
               (equal? disclosure "deep-spec")))
-         (choices (build-progressive-choices
-                   repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
+         (base-choices (build-progressive-choices
+                        repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
+         (choices
+          (if exit-gate-reached?
+            (append base-choices
+                    (list
+                     (make-choice-branch
+                      choice-id: "complete-exit-gate-review"
+                      effect-class: "pure-cas"
+                      title: "Stop coding review campaign cleanly (finite Exit Gate reached)"
+                      why-open: (string-append "LOC coverage reached "
+                                               (number->string (.ref progress-review 'loc-coverage-pct))
+                                               "% >= exit-gate target "
+                                               (number->string (.ref progress-review 'exit-gate-target-pct))
+                                               "% with zero stale/weak/backtrack items")
+                      admitted?: #t
+                      constraints: '("Read-only termination receipt (actionAuthorized: false)")
+                      template: (.o (repo := repo-hint) (base-ref := base-ref) (choice := "complete-exit-gate-review")))))
+            base-choices))
          (self-healing
           (cond
+           ((pair? backtrack-violations)
+            (let* ((bt-subjs (map (lambda (v) (.ref v 'subject)) backtrack-violations))
+                   (next-unexp (if progress-review (.ref progress-review 'unexplored-frontier) '())))
+              (.o (rejected-choice := (or requested-choice "discover"))
+                  (message := (string-append
+                               "Monotonic Evidence-Chain No-Backtracking Gate refused revisiting already-sealed unchanged subject(s): "
+                               (string-join bt-subjs ", ")
+                               (if (pair? next-unexp)
+                                 (string-append ". Pivot strictly to unexplored frontier: " (string-join (take-at-most next-unexp 5) ", "))
+                                 ". No unexplored frontier remains; evaluate Exit Gate.")))
+                  (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices)))))
+           ((or (pair? weak-chain-entries) (pair? weak-probe-refutations))
+            (let* ((weak-ids
+                    (append (map (lambda (w) (string-append (.ref w 'subject) "(" (.ref w 'reason) ")")) weak-chain-entries)
+                            (map (lambda (w) (string-append (.ref w 'branch) "(" (.ref w 'reason) ")")) weak-probe-refutations))))
+              (.o (rejected-choice := (or requested-choice "validate-plan"))
+                  (message := (string-append
+                               "Wrong-Direction Strong-Evidence Gate rejected prose-only/unbacked refutation(s): "
+                               (string-join weak-ids ", ")
+                               ". Attach executable differential (O0==O1), compiler-rejection, or Quint/Lean soundness witness with sha256:<64-hex> digest before sealing."))
+                  (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices)))))
            ((not formal-overlay-gate-valid?)
             (let* ((hints (filter non-empty-string?
                                   (list (and quint-overlay-gate (not (.ref quint-overlay-gate 'valid?))
@@ -1354,6 +1773,9 @@
                    (.ref ascent-overlay 'discharged-obligations))))
          (merged-blockers
           (let* ((b (.get ascent-res blockers))
+                 (b (if (null? backtrack-violations) b (cons "evidence-chain-backtrack-forbidden" b)))
+                 (b (if (and (null? weak-chain-entries) (null? weak-probe-refutations)) b
+                        (cons "wrong-direction-lacks-strong-evidence" b)))
                  (b (if plan-valid? b (cons "invalid-declarative-review-plan" b)))
                  (b (if yuanxu-valid? b (cons "invalid-yuanxu-declaration" b)))
                  (b (if de-config-valid? b (cons "invalid-declarative-de-config" b)))
@@ -1367,11 +1789,14 @@
             (delete-duplicates/hash b))))
     (.o (:: @ FunflowReviewFrontier.)
         (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted?
-                                  de-config-valid? ascent-overlay-valid? formal-overlay-gate-valid?))
+                                  de-config-valid? ascent-overlay-valid? formal-overlay-gate-valid?
+                                  progress-gate-ok?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
         (shared-prefix := shared-prefix)
+        (progress-review := progress-review)
+        (weak-refutations-rejected := weak-probe-refutations)
         (de-monitoring-projection := de-proj)
         (de-config-resolution := resolved-de-config)
         (de-config-quint-discharged? := quint-discharged?)

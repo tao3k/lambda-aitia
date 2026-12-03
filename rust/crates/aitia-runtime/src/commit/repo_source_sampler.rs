@@ -38,6 +38,7 @@ fn is_excluded_non_production_path(path: &str) -> bool {
         "node_modules/",
         "target/",
         ".venv/",
+        "bootstrap/",
         "tests/",
         "test/",
         "t/",
