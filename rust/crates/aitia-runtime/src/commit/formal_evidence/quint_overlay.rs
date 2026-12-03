@@ -177,7 +177,13 @@ pub(crate) fn run_ephemeral_quint_overlay(
     context_digest: &str,
     archive_vault: Option<(&Path, &Path)>,
 ) -> Value {
-    run_ephemeral_quint_overlay_with_bound(source, overlay_name, context_digest, archive_vault, None)
+    run_ephemeral_quint_overlay_with_bound(
+        source,
+        overlay_name,
+        context_digest,
+        archive_vault,
+        None,
+    )
 }
 
 pub(crate) fn run_ephemeral_quint_overlay_with_bound(

@@ -6,4 +6,4 @@
 ;;; verification, authorize release, or execute an effect.
 (package: lambda-aitia
  depend: ("github.com/tao3k/agentic-ai-lab@e5eb74e18f1de333fbd5e58eb7d9f9fd6be770fb"
-          "github.com/hardenedlinux/deterministic-engineering@0fab45e8432075d86478e03d3a720571bfcf3d4b"))
+          "github.com/hardenedlinux/deterministic-engineering@5dcb60c635d53d64aea0c3295269105b3b0e490a"))

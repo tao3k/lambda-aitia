@@ -287,11 +287,7 @@ fn detect_lean_junk_formalization(source: &str) -> Vec<String> {
 
     for (line_no, sig, body) in &blocks {
         let prop = extract_theorem_return_prop(sig).unwrap_or("");
-        if prop == "True"
-            || body == "True.intro"
-            || body == "trivial"
-            || body == "by trivial"
-        {
+        if prop == "True" || body == "True.intro" || body == "trivial" || body == "by trivial" {
             findings.push(format!("line {line_no}: vacuous `True` theorem"));
         }
         if prop.contains("False ->") || prop.contains("False →") {
