@@ -180,6 +180,10 @@ jobs:
           else
             rm -rf "$GERBIL_PATH/pkg/github.com/tao3k/agentic-ai-lab"
             gerbil env gerbil pkg link github.com/tao3k/agentic-ai-lab "$PWD"
+            # Preserve ABI consistency on cache hit: freshly checked-out Lab .ss
+            # files have newer mtimes than restored .gerbil/lib artifacts, which
+            # would otherwise trigger partial recompilation during `gerbil build`.
+            find "$PWD/.gerbil/lib" "$PWD/dev/.gerbil/lib" -type f -exec touch {} +
           fi
           printf 'GERBIL_LOADPATH=%s/.gerbil/lib:%s/dev/.gerbil/lib:%s:%s\n' \
             "$PWD" "$PWD" "$GITHUB_WORKSPACE" "$PWD" >> "$GITHUB_ENV"
