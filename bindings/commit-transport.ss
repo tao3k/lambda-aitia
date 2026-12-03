@@ -20,7 +20,7 @@
         aitia-diff-defense-audit-payload
         aitia-review-flow-step-payload)
 
-(def (optional-json-list (object :~ hash-table?) field)
+(def (optional-json-list object field)
   (let (value (hash-get object field))
     (cond
      ((not value) '())
@@ -28,11 +28,11 @@
      ((vector? value) (vector->list value))
      (else (error "Aitia input field must be an array" field)))))
 
-(def (json-commit-scope (row :~ hash-table?) (key values))
+(def (json-commit-scope row (key values))
   (.o name: (hash-ref row (key 'name))
       paths: (json-list row (key 'paths))))
 
-(def (json-commit-naming (input :~ hash-table?) (key values) (extra-scopes '()))
+(def (json-commit-naming input (key values) (extra-scopes '()))
   (.o convention: (hash-get input (key 'convention))
       project-key: (hash-get input (key 'projectKey))
       primary-language: (hash-get input (key 'primaryLanguage))
@@ -47,12 +47,12 @@
                              element: (hash-ref row (key 'element))))
                        (json-list input (key 'references)))))
 
-(def (recorded-commit-sources (input :~ hash-table?) (cut :~ object?)) => :list
+(def (recorded-commit-sources input cut)
   (map (lambda (row)
          (.o path: (json-required row "path") text: (json-required row "text") (cut := cut)))
        (json-list input "sources")))
 
-(def (json-commit-proposal (input :~ hash-table?))
+(def (json-commit-proposal input)
   (.o identity: (json-required input "identity")
       reference: (json-required input "reference")
       language: (json-required input "language")
@@ -62,7 +62,7 @@
       summary: (json-required input "summary")
       rationale: (json-required input "rationale")))
 
-(def (archived-engineering-reference (gitops :~ object?) (review :~ hash-table?) (paths :~ list?))
+(def (archived-engineering-reference gitops review paths)
   (let* ((cut (replay-cut (json-required review "project") (json-required review "cut")))
          (proposal (json-commit-proposal (json-required review "proposal")))
          (sysml-scopes
@@ -79,7 +79,7 @@
       (unless reference (error "Recorded title lacks an admitted engineering reference"))
       (.o engineering-id: (car reference) source: (cadr reference) element: (caddr reference)))))
 
-(def (review-selection->json (selection :~ object?))
+(def (review-selection->json selection)
   (hash (status "executed")
         (gql (.get selection gql))
         (revision (.get selection revision))
@@ -90,7 +90,7 @@
                       (list->hash-table (map cons (.get selection columns) row)))
                     (.get selection rows))))))
 
-(def (review-query->json (result :~ object?))
+(def (review-query->json result)
   (let (inventory (review-selection->json (.get result inventory)))
     (hash-put! inventory 'changedFiles (review-selection->json (.get result changed-files)))
     (hash-put! inventory 'verifiedReports (review-selection->json (.get result verified-reports)))
@@ -106,19 +106,19 @@
     (hash-put! inventory 'modelEvidence (review-selection->json (.get result model-evidence)))
     inventory))
 
-(def (json-adr-reference (row :~ hash-table?))
+(def (json-adr-reference row)
   (.o identity: (json-required row "identity")
       revision: (json-required row "revision")
       status: (json-symbol row "status")
       relation: (json-symbol row "relation")
       source: (json-required row "source")))
 
-(def (json-affected-domain (row :~ hash-table?))
+(def (json-affected-domain row)
   (.o domain: (json-required row "domain")
       owner-module: (json-required row "ownerModule")
       paths: (json-list row "paths")))
 
-(def (aitia-evidence-lineage-payload (payload : :string))
+(def (aitia-evidence-lineage-payload payload)
   (assert-aitia-input-budget! payload)
   (let* ((request (read-aitia-json payload))
          (revision (json-required request "revision"))
@@ -169,7 +169,7 @@
 
 ;; This export consumes facts produced by the Rust checker. The CLI never
 ;; accepts execution fields from the model's draft.
-(def (aitia-commit-journal-payload (payload : :string))
+(def (aitia-commit-journal-payload payload)
   (let* ((input (read-aitia-json payload))
          (gitops (.get lambda-aitia.init.exports modules gitops))
          (operation (json-required input "operation"))
@@ -257,20 +257,20 @@
                (headRevision head) (updatedAt updated-at)))
         (else (void)))))
 
-(def (github-bookmark? (bookmark :~ hash-table?)) => :boolean
+(def (github-bookmark? bookmark)
   (string? (hash-get bookmark "githubRepository")))
 
-(def (provider-bookmark-row (bookmark :~ hash-table?))
+(def (provider-bookmark-row bookmark)
   (let ((route (map (lambda (key) (hash-get bookmark key))
                     '("githubRepository" "remote" "bookmark")))
         (head (hash-get bookmark "commit")))
     (and (andmap (lambda (value) (and (string? value) (> (string-length value) 0))) route)
          (append route (list (and (string? head) (> (string-length head) 0) head))))))
 
-(def (json-narration-row (row :~ hash-table?)) => :list
+(def (json-narration-row row)
   (list (json-required row "obligation") (json-required row "text")))
 
-(def (aitia-commit-review-payload (request : :pair))
+(def (aitia-commit-review-payload request)
   (let ((configuration (car request)) (input (cdr request)))
     (unless configuration (error "No commit policy in the recorded project"))
     (let* ((selection (.get configuration selection))
@@ -340,7 +340,7 @@
                           draft-valid?: #f preview-description: #f description: #f description-digest: #f))
                     (else ((.get gitops commit-draft-requirements) policy cut candidates))))
            (assessment (.get review assessment)))
-      (def (rows (key : :symbol))
+      (def (rows key)
         (list->vector (map list->vector (.ref assessment key))))
       (hash (supported (rows 'supported))
             (contradicted (rows 'contradicted))
@@ -375,12 +375,12 @@
 
 (def aitia-nasa-draft-payload aitia-commit-review-payload)
 
-(def (json-sidecar-finding (row :~ hash-table?))
+(def (json-sidecar-finding row)
   (.o id: (or (hash-get row "id") "")
       severity: (or (hash-get row "severity") "")
       file: (or (hash-get row "file") "")))
 
-(def (json-sidecar-report (row :~ hash-table?))
+(def (json-sidecar-report row)
   (.o lens: (or (hash-get row "lens") "")
       engine-binding: (or (hash-get row "engineBinding") "")
       provider: (or (hash-get row "provider") "")
@@ -391,21 +391,21 @@
       findings: (map json-sidecar-finding (optional-json-list row "findings"))
       action-authorized?: (eq? (hash-get row "actionAuthorized") #t)))
 
-(def (json-sidecar-disposition (row :~ hash-table?))
+(def (json-sidecar-disposition row)
   (.o finding-id: (or (hash-get row "findingId") "")
       status: (or (hash-get row "status") "")
       rationale: (or (hash-get row "rationale") "")))
 
-(def (json-sidecar-g2-finding (row :~ hash-table?))
+(def (json-sidecar-g2-finding row)
   (.o id: (or (hash-get row "id") "")
       rule: (or (hash-get row "rule") "")
       hallucination-class: (or (hash-get row "hallucinationClass") "")))
 
-(def (json-sidecar-guard-probe (row :~ hash-table?))
+(def (json-sidecar-guard-probe row)
   (.o probe-id: (or (hash-get row "probeId") "")
       verdict: (or (hash-get row "verdict") "")))
 
-(def (json-sidecar-formal-model (row :~ hash-table?) (default-ctx : :string))
+(def (json-sidecar-formal-model row default-ctx)
   (.o model-id: (or (hash-get row "modelId") "")
       mode: (or (hash-get row "mode") "")
       library-package: (or (hash-get row "libraryPackage") "")
@@ -416,7 +416,7 @@
       passed?: (eq? (hash-get row "passed") #t)
       stored-in-sidecar-vault?: (eq? (hash-get row "storedInSidecarVault") #t)))
 
-(def (formal-library-guidance->json (guidance :~ object?))
+(def (formal-library-guidance->json guidance)
   (hash (generalCaseMode (.get guidance general-case-mode))
         (specialCaseMode (.get guidance special-case-mode))
         (quintLibrary (.get guidance quint-library))
@@ -425,7 +425,7 @@
         (ephemeralRequiresCountermodel (.get guidance ephemeral-requires-countermodel?))
         (ephemeralSidecarOnly (.get guidance ephemeral-sidecar-only?))))
 
-(def (funflow-trace->json (trace :~ object?))
+(def (funflow-trace->json trace)
   (let ((ic (.get trace input-counts))
         (dc (.get trace derived-counts)))
     (hash (schema (.get trace schema))
@@ -449,7 +449,7 @@
                  (admittedFormalModels (.get dc admitted-formal-models))))
           (actionAuthorized (.get trace action-authorized?)))))
 
-(def (aitia-sidecar-audit-assess-payload (payload : :string))
+(def (aitia-sidecar-audit-assess-payload payload)
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (gitops (.get lambda-aitia.init.exports modules gitops))
@@ -536,7 +536,7 @@
                   (formalLibraryGuidance guidance-json)
                   (actionAuthorized (.get marlin action-authorized?))))))))
 
-(def (json-rule-descriptor (row :~ hash-table?))
+(def (json-rule-descriptor row)
   (.o rule-id: (or (hash-get row "ruleId") (hash-get row "id") "")
       hallucination-class: (or (hash-get row "hallucinationClass") "subdomain-invariant-violation")
       languages: (optional-json-list row "languages")
@@ -552,14 +552,14 @@
       anti-evasion-warning: (or (hash-get row "antiEvasionWarning")
                                 "Subdomain rules are strictly additive; do NOT weaken the DE G2 core floor.")))
 
-(def (json-rule-pack-descriptor (row :~ hash-table?))
+(def (json-rule-pack-descriptor row)
   (.o pack-id: (or (hash-get row "packId") (hash-get row "subdomain") "ephemeral-subdomain-pack")
       subdomain: (or (hash-get row "subdomain") (hash-get row "packId") "ephemeral-subdomain")
       version: (or (hash-get row "version") "1.0.0")
       source-mode: (or (hash-get row "sourceMode") "subdomain-library")
       rules: (map json-rule-descriptor (optional-json-list row "rules"))))
 
-(def (g2-finding->json (f :~ object?))
+(def (g2-finding->json f)
   (hash (id (.get f id))
         (file (.get f file))
         (language (.get f language))
@@ -580,7 +580,7 @@
                (f3GuardProbeRecommended
                 (equal? (.get f hallucination-class) "redundant-defensive-glue"))))))
 
-(def (g2-findings->sarif (findings :~ list?))
+(def (g2-findings->sarif findings)
   (hash ($schema "https://json.schemastore.org/sarif-2.1.0.json")
         (version "2.1.0")
         (runs
@@ -602,7 +602,7 @@
                                               (region (hash (startLine (max 1 (.get f line))))))))))))
                        findings))))))))
 
-(def (causal-event->json (ev :~ object?))
+(def (causal-event->json ev)
   (hash (eventId (.get ev event-id))
         (epoch (.get ev epoch))
         (stage (.get ev stage))
@@ -613,7 +613,7 @@
         (summary (.get ev summary))
         (actionAuthorized (.get ev action-authorized?))))
 
-(def (temporal-causality->json (tc :~ object?))
+(def (temporal-causality->json tc)
   (hash (schema (.get tc schema))
         (acyclic (.get tc acyclic?))
         (happensBefore (list->vector (map list->vector (.get tc happens-before))))
@@ -638,7 +638,7 @@
         (reopenedObligations (list->vector (.get tc reopened-obligations)))
         (actionAuthorized (.get tc action-authorized?))))
 
-(def (aitia-diff-defense-audit-payload (payload : :string))
+(def (aitia-diff-defense-audit-payload payload)
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (gitops (.get lambda-aitia.init.exports modules gitops))
@@ -739,7 +739,7 @@
       ht))
    (else val)))
 
-(def (choice-branch->json (c :~ object?) (include-template? : :boolean))
+(def (choice-branch->json c include-template?)
   (let ((obj (hash (choiceId (.get c choice-id))
                    (effectClass (.get c effect-class))
                    (title (.get c title))
@@ -751,12 +751,12 @@
       (hash-put! obj 'template (poo-template->json (.get c template))))
     obj))
 
-(def (json-probe-descriptor (row :~ hash-table?))
+(def (json-probe-descriptor row)
   (.o branch: (or (hash-get row "branch") "")
       verdict: (or (hash-get row "verdict") "inconclusive")
       detail: (or (hash-get row "detail") "")))
 
-(def (ascent-choice-solution->json (sol :~ object?))
+(def (ascent-choice-solution->json sol)
   (hash (schema (.get sol schema))
         (choiceStatus (.get sol choice-status))
         (worldCount (.get sol world-count))
@@ -777,7 +777,7 @@
                (.get sol worlds))))
         (actionAuthorized (.get sol action-authorized?))))
 
-(def (plan-validation->json (pv :~ object?))
+(def (plan-validation->json pv)
   (hash (planFormat (.get pv plan-format))
         (scenario (.get pv scenario))
         (validated (.get pv validated?))
@@ -787,13 +787,13 @@
         (zeroEvalDatumParser (.get pv zero-eval-datum-parser?))
         (actionAuthorized (.get pv action-authorized?))))
 
-(def (sym-or-str->str v) => :string
+(def (sym-or-str->str v)
   (cond
    ((symbol? v) (symbol->string v))
    ((string? v) v)
    (else "")))
 
-(def (de-rec->json (r :~ object?))
+(def (de-rec->json r)
   (let ((h (hash (modelId (.get r model-id))
                  (formalKind (.get r formal-kind))
                  (mode (.get r mode))
@@ -808,7 +808,7 @@
       (hash-put! h 'dispatchProfile (sym-or-str->str (.ref r 'dispatch-profile))))
     h))
 
-(def (tool-schema->json (ts :~ object?))
+(def (tool-schema->json ts)
   (hash (schema (.get ts schema))
         (name (.get ts name))
         (capability (.get ts capability))
@@ -840,6 +840,7 @@
                       (deConfigSexp (hash (type "string") (description "Recommended NixOS-style declarative S-expression DE config enabling optional DE subdomains, modules, formal libraries (Quint/Lean + bounds), and languages on demand — e.g. `(de-config (subdomains (concurrency (enable #t)) (adp-core (enable #t))) (formal-libraries (quint (enable #t) (bound \"bound.standard\"))) (languages (rust (enable #t))))`. Validated natively by Yuanxu JSON Schema contract.")))
                       (deConfigOrg (hash (type "string") (description "Recommended `.org` snippet containing `#+begin_src scheme :de-config` or `#+begin_src json :de-config` blocks extracted natively via Orgize AST and unified with `deConfigSexp`/`deConfig`.")))
                       (deConfig (hash (type "object") (description "Optional JSON object (or JSON string) encoding NixOS-style optional DE configuration (`{subdomains:{...}, formalLibraries:{quint:{enable,bound,families}, lean:{enable,requireZeroSorry}}, languages:{...}}`), unified with `deConfigSexp` and `deConfigOrg` via Yuanxu `config-defaults` + JSON Schema contract.")))
+                      (sessionId (hash (type "string") (description "Optional opaque session identifier used by Aitia's pure-Scheme sticky session store to carry forward validated `deConfig*` and `ascentRules*` across rounds in the same review session.")))
                       (ascentRulesSexp (hash (type "string") (description "Optional AI self-tuning ASCENT Policy DSL + Org Metadata S-expression (`(ascent-overlay (org-metadata (focus-depth 3) (lens \"...\")) (fact (risk-signal ...)) (obligation \"...\" (when-subdomain \"...\") (method \"de-quint\") (evidence \"ev:quint-itf\")))`). Strictly additive over the immutable Core Floor (anti-downgrade enforced fail-closed).")))
                       (ascentRulesOrg (hash (type "string") (description "Optional `.org` snippet containing `#+begin_src scheme :ascent-rules` blocks extracted natively via Orgize AST and evaluated by `gerbil-ascent` alongside the immutable Core Floor.")))
                       (activateModules (hash (type "array") (items (hash (type "string"))) (description "Optional list of exact DE module IDs chosen by the AI from `deMonitoringProjection.deCatalogMenu` to activate on demand (e.g. `[\"async-cancellation-and-backpressure\", \"bounded-cache-invariants\"]`).")))
@@ -848,7 +849,7 @@
                       (reproWitnessSpecs (hash (type "string") (description "Optional JSON array of dual regression + baseline functional unit-test verification specs executed in isolated offline Git worktrees with static code-quality review (zero edits to target repo). Each object requires: {witnessId, modelId, itfTraceDigest (sha256:..., auto-bound if quintOverlaySource ran in same call), targetLang (rust|go|scheme|ts|c|cpp|python), reproCommand (allowlisted regression unit-test argv; use `go test -race -count=N` or Rust `loom`/`shuttle` for concurrency race checks), optional functionalCommand (allowlisted baseline unit-test argv verifying the candidate fix preserves normal behavior; optionally pair with functionalTestPath+functionalTestSource distinct from reproTestPath/patchPath when existing repo tests require unavailable hardware), reproTestPath, reproTestSource, and candidate fix via patchPath+patchSource or patchDiff}")))))
                (additionalProperties #t)))))
 
-(def (json-sidecar-repro-witness obj (default-ctx : :string))
+(def (json-sidecar-repro-witness obj default-ctx)
   (if (hash-table? obj)
     (.o witness-id: (or (hash-get obj "witnessId") "")
         model-id: (or (hash-get obj "modelId") "")
@@ -862,7 +863,7 @@
         itf-trace-digest: "" machine-executed?: #f base-repro-failed?: #f
         patch-repro-passed?: #f patch-g2-findings: 0)))
 
-(def (extract-open-edb-signals (input :~ hash-table?)) => :list
+(def (extract-open-edb-signals input)
   (let ((raw (or (hash-get input "openEdbSignals")
                  (hash-get input "openEdbSummary"))))
     (cond
@@ -894,7 +895,7 @@
         '()))
      (else '()))))
 
-(def (extract-repro-witnesses (input :~ hash-table?) (default-ctx : :string)) => :list
+(def (extract-repro-witnesses input default-ctx)
   (let ((raw (hash-get input "reproWitnesses")))
     (cond
      ((not raw) '())
@@ -912,7 +913,7 @@
         '()))
      (else '()))))
 
-(def (formal-library-entry->json (e :~ object?))
+(def (formal-library-entry->json e)
   (let ((h (hash (modelId (.get e model-id))
                  (domainModule (.get e domain-module))
                  (quintModule (.get e quint-module))
@@ -936,7 +937,7 @@
       (hash-put! h 'leanResponsibility (.ref e 'lean-responsibility)))
     h))
 
-(def (formal-method-dispatch-profile->json (p :~ object?))
+(def (formal-method-dispatch-profile->json p)
   (hash (profileId (sym-or-str->str (.ref p 'profile-id)))
         (quintRole (sym-or-str->str (.ref p 'quint-role)))
         (quintClaims (list->vector (map sym-or-str->str (.ref p 'quint-claims))))
@@ -948,7 +949,7 @@
         (bridgeKind (sym-or-str->str (.ref p 'bridge-kind)))
         (forbidQuintInflation (.ref p 'forbid-quint-inflation?))))
 
-(def (dynamic-dag-evaluation->json (de :~ object?))
+(def (dynamic-dag-evaluation->json de)
   (hash (schema (.get de schema))
         (subject (.get de subject))
         (admitted (.get de admitted?))
@@ -966,7 +967,7 @@
          (list->vector (map formal-library-entry->json (.get de resolved-library-entries))))
         (stepCount (.get de step-count))))
 
-(def (extract-verification-dag (input :~ hash-table?))
+(def (extract-verification-dag input)
   (let ((raw (hash-get input "verificationDag")))
     (cond
      ((not raw) #f)
@@ -981,7 +982,7 @@
         #f))
      (else #f))))
 
-(def (de-monitoring-projection->json (dp :~ object?))
+(def (de-monitoring-projection->json dp)
   (let ((obj (hash (schema (.get dp schema))
                    (owner (symbol->string (.get dp owner)))
                    (activationMode (.get dp activation-mode))
@@ -1037,7 +1038,7 @@
                          (.ref dp 'de-catalog-menu))))))
     obj))
 
-(def (extract-repo-source-samples (input :~ hash-table?)) => :list
+(def (extract-repo-source-samples input)
   (filter-map
    (lambda (row)
      (and (hash-table? row)
@@ -1046,7 +1047,7 @@
             (and (string? p) (string? t) (cons p t)))))
    (optional-json-list input "repoSourceSamples")))
 
-(def (extract-formal-library-sources (input :~ hash-table?)) => :list
+(def (extract-formal-library-sources input)
   (filter-map
    (lambda (row)
      (and (hash-table? row)
@@ -1055,7 +1056,7 @@
             (and (string? k) (string? t) (cons k t)))))
    (optional-json-list input "formalLibrarySources")))
 
-(def (progressive-library-mount->json (pm :~ object?))
+(def (progressive-library-mount->json pm)
   (hash (schema "deterministic-engineering.progressive-library-mount.v1")
         (disclosed (.ref pm 'disclosed?))
         (mountedQuintCount (.ref pm 'mounted-quint-count))
@@ -1063,7 +1064,7 @@
         (mountedModules (list->vector (.ref pm 'mounted-modules)))
         (mountOrg (.ref pm 'mount-org))))
 
-(def (formal-overlay-gate-result->json (g :~ object?))
+(def (formal-overlay-gate-result->json g)
   (hash (schema "deterministic-engineering.formal-overlay-gate-result.v1")
         (language (.ref g 'language))
         (present (.ref g 'present?))
@@ -1075,7 +1076,7 @@
         (orgSelfHealingHint (.ref g 'org-self-healing-hint))
         (actionAuthorized (.ref g 'action-authorized?))))
 
-(def (adp-hotspot->json (h :~ object?))
+(def (adp-hotspot->json h)
   (hash (path (.ref h 'path))
         (line (.ref h 'line))
         (language (.ref h 'language))
@@ -1088,7 +1089,7 @@
         (excerpt (.ref h 'excerpt))
         (inFocus (.ref h 'in-focus?))))
 
-(def (de-config-resolution->json (rc :~ object?) (q-discharged? : :boolean) (l-discharged? : :boolean))
+(def (de-config-resolution->json rc q-discharged? l-discharged?)
   (hash (valid (.ref rc 'valid?))
         (schemaValidated (.ref rc 'schema-validated?))
         (sourceFormat (.ref rc 'source-format))
@@ -1110,7 +1111,7 @@
         (enabledLanguages (list->vector (.ref rc 'enabled-languages)))
         (violations (list->vector (.ref rc 'violations)))))
 
-(def (ascent-overlay-evaluation->json (ao :~ object?))
+(def (ascent-overlay-evaluation->json ao)
   (hash (present (.ref ao 'present?))
         (valid (.ref ao 'valid?))
         (antiDowngradeIntact (.ref ao 'anti-downgrade-intact?))
@@ -1128,7 +1129,7 @@
         (violations (list->vector (.ref ao 'violations)))
         (actionAuthorized (.ref ao 'action-authorized?))))
 
-(def (org-contract->json (oc :~ object?))
+(def (org-contract->json oc)
   (hash (schema (.ref oc 'schema))
         (ruleContractId (.ref oc 'rule-contract-id))
         (dossierContractId (.ref oc 'dossier-contract-id))
@@ -1163,7 +1164,7 @@
         (orgSkeletonTemplate (.ref oc 'org-skeleton-template))
         (actionAuthorized (.ref oc 'action-authorized?))))
 
-(def (org-dossier-validation->json (dv :~ object?))
+(def (org-dossier-validation->json dv)
   (hash (contractId (.ref dv 'contract-id))
         (valid (.ref dv 'valid?))
         (orgizeEvaluatorUsed (.ref dv 'orgize-evaluator-used?))
@@ -1180,7 +1181,7 @@
         (selfHealingHint (.ref dv 'self-healing-hint))
         (actionAuthorized (.ref dv 'action-authorized?))))
 
-(def (engineering-metrics->json (em :~ object?))
+(def (engineering-metrics->json em)
   (hash (schema (.ref em 'schema))
         (deLibraryRev (.ref em 'de-library-rev))
         (deCatalogDigest (.ref em 'de-catalog-digest))
@@ -1218,7 +1219,7 @@
                (.ref em 'nine-pillar-scorecard))))
         (actionAuthorized (.ref em 'action-authorized?))))
 
-(def (aitia-review-flow-step-payload (payload : :string))
+(def (aitia-review-flow-step-payload payload)
   (assert-aitia-input-budget! payload)
   (let* ((input (read-aitia-json payload))
          (gitops (.get lambda-aitia.init.exports modules gitops)))
@@ -1267,6 +1268,7 @@
                   de-rule-id-contract-org-text: (hash-get input "deRuleIdContractOrgText")
                   de-org-dossier-contract-org-text: (hash-get input "deOrgDossierContractOrgText")
                   de-subdomains: (or (hash-get input "deSubdomains") "discover")
+                  session-id: (or (hash-get input "sessionId") "")
                   project-de-config-org: (hash-get input "projectDeConfigOrg")
                   project-de-config-sexp: (hash-get input "projectDeConfigSexp")
                   project-de-config-json: (hash-get input "projectDeConfig")
@@ -1311,6 +1313,12 @@
                             (.ref res 'quint-overlay-semantic-gate)))
              (lean-gate (and (memq 'lean-overlay-semantic-gate (.all-slots res))
                              (.ref res 'lean-overlay-semantic-gate)))
+             (sticky-sid (and (memq 'sticky-session-id (.all-slots res))
+                              (.ref res 'sticky-session-id)))
+             (sticky-de-carried (and (memq 'sticky-de-config-carried? (.all-slots res))
+                                     (.ref res 'sticky-de-config-carried?)))
+             (sticky-asc-carried (and (memq 'sticky-ascent-rules-carried? (.all-slots res))
+                                      (.ref res 'sticky-ascent-rules-carried?)))
              (eng-metrics (and (memq 'engineering-metrics (.all-slots res))
                                (.ref res 'engineering-metrics)))
              (org-contract (and (memq 'org-contract (.all-slots res))
@@ -1391,6 +1399,11 @@
             (when lean-gate
               (hash-put! gate-obj 'lean (formal-overlay-gate-result->json lean-gate)))
             (hash-put! out 'formalOverlaySemanticGate gate-obj)))
+        (when (and (string? sticky-sid) (> (string-length sticky-sid) 0))
+          (hash-put! out 'stickySessionCarried
+                     (hash (sessionId sticky-sid)
+                           (deConfigCarried (and sticky-de-carried #t))
+                           (ascentRulesCarried (and sticky-asc-carried #t)))))
         (when eng-metrics
           (hash-put! out 'engineeringMetrics (engineering-metrics->json eng-metrics)))
         (when org-contract
