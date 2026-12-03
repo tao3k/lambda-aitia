@@ -1062,7 +1062,8 @@
         (mountedQuintCount (.ref pm 'mounted-quint-count))
         (mountedLeanCount (.ref pm 'mounted-lean-count))
         (mountedModules (list->vector (.ref pm 'mounted-modules)))
-        (mountOrg (.ref pm 'mount-org))))
+        (mountOrg (.ref pm 'mount-org))
+        (mountPointerOrg (.ref pm 'mount-pointer-org))))
 
 (def (formal-overlay-gate-result->json g)
   (hash (schema "deterministic-engineering.formal-overlay-gate-result.v1")
