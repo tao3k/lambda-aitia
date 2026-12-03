@@ -231,8 +231,12 @@ pub(crate) fn run_repro_witness_sandbox(
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(base_wt.path(), rel_path, source)?;
     }
-    let base_run =
-        run_bounded_sandbox_cmd_with_limit(&argv, base_wt.path(), timeout, limits.max_output_bytes)?;
+    let base_run = run_bounded_sandbox_cmd_with_limit(
+        &argv,
+        base_wt.path(),
+        timeout,
+        limits.max_output_bytes,
+    )?;
     let base_repro_failed = if base_run.timed_out {
         allow_timeout_as_failure
     } else {
@@ -335,8 +339,12 @@ pub(crate) fn run_repro_witness_sandbox(
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
     }
-    let patch_run =
-        run_bounded_sandbox_cmd_with_limit(&argv, cand_wt.path(), timeout, limits.max_output_bytes)?;
+    let patch_run = run_bounded_sandbox_cmd_with_limit(
+        &argv,
+        cand_wt.path(),
+        timeout,
+        limits.max_output_bytes,
+    )?;
     let patch_repro_passed = !patch_run.timed_out && patch_run.exit_code == Some(0);
     let patch_g2_findings: u64 = match g2_report.get("totalFindings").and_then(Value::as_u64) {
         Some(n) => n,

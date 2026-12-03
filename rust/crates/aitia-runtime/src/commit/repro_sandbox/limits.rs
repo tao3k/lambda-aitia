@@ -74,7 +74,12 @@ impl ReproSandboxLimits {
             }
         }
 
-        for key in ["reproSandbox", "repro-sandbox", "reproLimits", "repro_limits"] {
+        for key in [
+            "reproSandbox",
+            "repro-sandbox",
+            "reproLimits",
+            "repro_limits",
+        ] {
             if let Some(obj) = req.get(key) {
                 match obj {
                     Value::String(raw) => {
@@ -119,7 +124,12 @@ impl ReproSandboxLimits {
         let Some(obj) = value.as_object() else {
             return;
         };
-        for section_key in ["reproSandbox", "repro-sandbox", "repro_sandbox", "reproLimits"] {
+        for section_key in [
+            "reproSandbox",
+            "repro-sandbox",
+            "repro_sandbox",
+            "reproLimits",
+        ] {
             if let Some(sub) = obj.get(section_key) {
                 self.apply_json_value(sub);
             }

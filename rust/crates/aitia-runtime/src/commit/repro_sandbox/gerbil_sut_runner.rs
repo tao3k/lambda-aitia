@@ -75,8 +75,11 @@ fn resolve_gerbil_sut_prefix(cwd: &Path) -> Result<PathBuf> {
     }
     let in_tree = cwd.join("build");
     if in_tree.join("bin/gxi").is_file() && in_tree.join("bin/gxc").is_file() {
-        return fs::canonicalize(&in_tree)
-            .map_err(|e| err(format!("failed canonicalizing in-tree Gerbil build dir: {e}")));
+        return fs::canonicalize(&in_tree).map_err(|e| {
+            err(format!(
+                "failed canonicalizing in-tree Gerbil build dir: {e}"
+            ))
+        });
     }
     Err(err(
         "gerbil-sut requires AITIA_GERBIL_SUT_PREFIX pointing to an isolated prebuilt Gerbil SUT prefix (containing bin/gxi and bin/gxc)",
@@ -124,7 +127,11 @@ fn collect_modified_compiler_sources(cwd: &Path) -> Vec<String> {
     files
 }
 
-fn compute_overlay_cache_key(sut_prefix: &Path, cwd: &Path, modified_files: &[String]) -> Option<String> {
+fn compute_overlay_cache_key(
+    sut_prefix: &Path,
+    cwd: &Path,
+    modified_files: &[String],
+) -> Option<String> {
     let mut buf = Vec::new();
     buf.extend_from_slice(b"gerbil-sut-overlay-v1\0");
     buf.extend_from_slice(sut_prefix.display().to_string().as_bytes());
@@ -179,10 +186,7 @@ fn build_sut_env(
     let loadpath = lp_parts.join(":");
 
     let sut_gsc = sut_bin.join("gsc");
-    let sut_path = format!(
-        "{}:/usr/bin:/bin:/opt/homebrew/bin",
-        sut_bin.display()
-    );
+    let sut_path = format!("{}:/usr/bin:/bin:/opt/homebrew/bin", sut_bin.display());
     let mut env_pairs = vec![
         ("GERBIL_HOME".to_owned(), sut_prefix.display().to_string()),
         ("GERBIL_PATH".to_owned(), gerbil_path.display().to_string()),
@@ -190,7 +194,10 @@ fn build_sut_env(
         ("GERBIL_GSC".to_owned(), sut_gsc.display().to_string()),
         ("GAMBOPT".to_owned(), gambopt),
         ("PATH".to_owned(), sut_path),
-        ("DYLD_LIBRARY_PATH".to_owned(), sut_lib.display().to_string()),
+        (
+            "DYLD_LIBRARY_PATH".to_owned(),
+            sut_lib.display().to_string(),
+        ),
         (
             "DYLD_FALLBACK_LIBRARY_PATH".to_owned(),
             sut_lib.display().to_string(),
@@ -290,9 +297,9 @@ fn discover_compiled_module_id(lib_dir: &Path, fallback_stem: &str) -> String {
         let without_ext = rel.with_extension("");
         let rendered = without_ext.to_string_lossy().replace('\\', "/");
         if !rendered.is_empty()
-            && rendered.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/')
-            })
+            && rendered
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '/'))
         {
             return rendered;
         }
@@ -325,8 +332,11 @@ fn write_overlay_compile_driver(
         if optimize { "#t" } else { "#f" },
         scheme_string_literal(&out_lib.display().to_string()),
     ));
-    fs::write(driver_path, script)
-        .map_err(|e| err(format!("failed writing gerbil-sut overlay compile driver: {e}")))
+    fs::write(driver_path, script).map_err(|e| {
+        err(format!(
+            "failed writing gerbil-sut overlay compile driver: {e}"
+        ))
+    })
 }
 
 pub(super) fn run_gerbil_sut_sandbox_cmd(
@@ -365,8 +375,12 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
     let modified_compiler = collect_modified_compiler_sources(cwd);
     let mut overlay_o1s: Vec<PathBuf> = Vec::new();
     if !modified_compiler.is_empty() {
-        let cache_dir_opt = compute_overlay_cache_key(&sut_prefix, cwd, &modified_compiler)
-            .map(|k| std::env::temp_dir().join("aitia-gerbil-overlay-cache").join(k));
+        let cache_dir_opt =
+            compute_overlay_cache_key(&sut_prefix, cwd, &modified_compiler).map(|k| {
+                std::env::temp_dir()
+                    .join("aitia-gerbil-overlay-cache")
+                    .join(k)
+            });
         let mut cache_hit = false;
         if let Some(ref cache_dir) = cache_dir_opt
             && cache_dir.join(".ready").is_file()
@@ -375,7 +389,8 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
             cache_hit = true;
         }
         if !cache_hit {
-            let overlay_env = build_sut_env(&sut_prefix, build_dir.path(), &[overlay_lib.as_path()]);
+            let overlay_env =
+                build_sut_env(&sut_prefix, build_dir.path(), &[overlay_lib.as_path()]);
             let builtin_ssxi: Vec<String> = modified_compiler
                 .iter()
                 .filter(|p| p.as_str() == "src/gerbil/builtin.ssxi.ss")
@@ -395,7 +410,9 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
                 let ssxi_driver = build_dir.path().join("compile_builtin_ssxi.ss");
                 let driver_src = format!(
                     "(import :gerbil/compiler/ir-ssxi)\n(ir-compile-builtin-ssxi {} {})\n",
-                    scheme_string_literal(&cwd.join("src/gerbil/builtin.ssxi.ss").display().to_string()),
+                    scheme_string_literal(
+                        &cwd.join("src/gerbil/builtin.ssxi.ss").display().to_string()
+                    ),
                     scheme_string_literal(&ssxi_out_path.display().to_string()),
                 );
                 fs::write(&ssxi_driver, driver_src)
@@ -648,10 +665,7 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
             o1_run.output_excerpt.trim_end()
         )
     };
-    let excerpt: String = combined_text
-        .chars()
-        .take(max_output_bytes)
-        .collect();
+    let excerpt: String = combined_text.chars().take(max_output_bytes).collect();
     let digest = crate::source_tree::sha256(combined_text.as_bytes());
     Ok(CommandOutcome {
         exit_code: if matched { Some(0) } else { Some(1) },

@@ -445,15 +445,7 @@ pub(super) fn run_bounded_sandbox_cmd_with_limit(
             max_output_bytes,
         );
     }
-    run_bounded_sandbox_cmd_inner_with_limit(
-        argv,
-        cwd,
-        timeout,
-        None,
-        None,
-        &[],
-        max_output_bytes,
-    )
+    run_bounded_sandbox_cmd_inner_with_limit(argv, cwd, timeout, None, None, &[], max_output_bytes)
 }
 
 pub(super) fn run_bounded_sandbox_cmd_inner(
