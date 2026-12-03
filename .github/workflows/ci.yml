@@ -89,7 +89,8 @@ jobs:
   scheme-runtime:
     name: Scheme checks and linked delivery
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # Cold Lab+Core+Aitia v0.19 typed-gerbil ~1.scm build + linked delivery takes ~96m (tao3k/gerbil#26).
+    timeout-minutes: 150
     env:
       GERBIL_PATH: ${{ github.workspace }}/agentic-ai-lab/.gerbil
       GERBIL_LOADPATH: ${{ github.workspace }}/agentic-ai-lab/.gerbil/lib
