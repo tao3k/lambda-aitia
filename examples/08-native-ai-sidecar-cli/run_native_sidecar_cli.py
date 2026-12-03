@@ -272,8 +272,29 @@ def main() -> None:
         assert rev_qnt_vac["formalOverlayExecution"]["countermodelVerified"] is False
         assert rev_qnt_vac["formalOverlayExecution"]["storedInSidecarVault"] is True
 
-        #     (b) valid MR05 overlay (from Turn 1's own quintOverlayTemplate!) passes real quint
-        #         AND archives into external_vault (while rejecting vaultDir inside upstream_repo)!
+        #     (b) valid authored MR05 Quint 0.33 overlay (following Turn 1's quintOverlayTemplate
+        #         guidance with real state vars, transition actions & @countermodel) passes real
+        #         quint AND archives into external_vault (while rejecting vaultDir inside upstream_repo)!
+        valid_qnt = (
+            "// @quint-extends agent-ifc-capability\n"
+            "// @countermodel step=stepRace invariant=safe max-steps=8\n"
+            "module ParserOverlay {\n"
+            "  var checkedA: bool\n"
+            "  var checkedB: bool\n"
+            "  var commits: int\n"
+            "  var violated: bool\n"
+            "  action init = all { checkedA' = false, checkedB' = false, commits' = 0, violated' = false }\n"
+            "  action checkA = all { not(checkedA), commits == 0, checkedA' = true, checkedB' = checkedB, commits' = commits, violated' = violated }\n"
+            "  action checkB = all { not(checkedB), commits == 0, checkedA' = checkedA, checkedB' = true, commits' = commits, violated' = violated }\n"
+            "  action commitA = all { checkedA, commits' = commits + 1, violated' = (commits + 1 > 1), checkedA' = false, checkedB' = checkedB }\n"
+            "  action commitB = all { checkedB, commits' = commits + 1, violated' = (commits + 1 > 1), checkedA' = checkedA, checkedB' = false }\n"
+            "  action step = any { checkA, commitA }\n"
+            "  action stepRace = any { checkA, checkB, commitA, commitB }\n"
+            "  val safe = not(violated)\n"
+            "  run positiveAtomicTest = init.then(checkA).then(commitA).then(all { assert(safe), checkedA' = checkedA, checkedB' = checkedB, commits' = commits, violated' = violated })\n"
+            "  run raceCountermodelTest = init.then(checkA).then(checkB).then(commitA).then(commitB).then(all { assert(not(safe)), checkedA' = checkedA, checkedB' = checkedB, commits' = commits, violated' = violated })\n"
+            "}\n"
+        )
         _, rev_qnt_badvault_out, _ = run_cli(
             cli,
             ["review"],
@@ -281,7 +302,7 @@ def main() -> None:
                 "repo": str(upstream_repo),
                 "planSexp": plan_file.read_text(encoding="utf-8"),
                 "quintOverlayName": "ParserOverlay.qnt",
-                "quintOverlaySource": rev_discover["quintOverlayTemplate"],
+                "quintOverlaySource": valid_qnt,
                 "vaultDir": str(upstream_repo / ".aitia-illegal-vault"),
             },
         )
@@ -296,7 +317,7 @@ def main() -> None:
                 "repo": str(upstream_repo),
                 "planSexp": plan_file.read_text(encoding="utf-8"),
                 "quintOverlayName": "ParserOverlay.qnt",
-                "quintOverlaySource": rev_discover["quintOverlayTemplate"],
+                "quintOverlaySource": valid_qnt,
                 "vaultDir": str(external_vault),
             },
         )
@@ -336,8 +357,22 @@ def main() -> None:
         assert rev_lean_sorry["leanOverlayExecution"]["proofClean"] is False
         assert rev_lean_sorry["leanOverlayExecution"]["actionAuthorized"] is False
 
-        #     (b) valid MR05 Lean 4 overlay (from Turn 1's own leanOverlayTemplate!):
+        #     (b) valid authored MR05 Lean 4 overlay (following Turn 1's leanOverlayTemplate
+        #         guidance with domain definitions, positive theorem & *Countermodel* theorem):
         #         passes Lean 4 kernel when `lean` is installed, or fails closed as PendingMethod!
+        valid_lean = (
+            "-- @lean-extends SubprocessEnvScrubAndAuthTiming\n"
+            "-- @countermodel\n"
+            "structure ParserAuthState where\n"
+            "  constantTime : Bool\n"
+            "  envScrubbed : Bool\n"
+            "def parserSafe (s : ParserAuthState) : Prop :=\n"
+            "  s.constantTime = true ∧ s.envScrubbed = true\n"
+            "theorem parserSafe_holds : parserSafe { constantTime := true, envScrubbed := true } :=\n"
+            "  And.intro rfl rfl\n"
+            "theorem parserUnsafeCountermodel : ¬ parserSafe { constantTime := false, envScrubbed := true } :=\n"
+            "  fun h => Bool.noConfusion h.1\n"
+        )
         _, rev_lean_ok_out, _ = run_cli(
             cli,
             ["review"],
@@ -345,7 +380,7 @@ def main() -> None:
                 "repo": str(upstream_repo),
                 "planSexp": plan_file.read_text(encoding="utf-8"),
                 "leanOverlayName": "ParserOverlay.lean",
-                "leanOverlaySource": rev_discover["leanOverlayTemplate"],
+                "leanOverlaySource": valid_lean,
                 "vaultDir": str(external_vault),
             },
         )
