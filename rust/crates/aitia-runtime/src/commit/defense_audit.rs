@@ -404,6 +404,13 @@ pub(crate) fn run_review_flow_step_json(
         if let Some(ref dc) = snap.org_dossier_contract_org {
             payload.insert("deOrgDossierContractOrgText".to_owned(), json!(dc));
         }
+        if !payload.contains_key("formalLibrarySources") {
+            let excerpts =
+                super::de_library_loader::load_formal_library_source_excerpts(&snap.org_text);
+            if !excerpts.is_empty() {
+                payload.insert("formalLibrarySources".to_owned(), Value::Array(excerpts));
+            }
+        }
     }
 
     // Cold-sample bounded production source files for Scheme's deterministic
@@ -456,8 +463,10 @@ pub(crate) fn run_review_flow_step_json(
 
     // Machine-execute optional LLM-authored Quint 0.33 ephemeral overlay strictly inside an
     // isolated sidecar vault and bind its verified result into Scheme ASCENT (fail-closed!).
-    let quint_bound_steps =
-        super::de_library_loader::extract_quint_bound_max_steps_hint(req, project_de_cfg.as_ref());
+    let quint_bound_steps = super::de_library_loader::extract_quint_bound_max_steps_hint(
+        req,
+        project_de_cfg.as_ref(),
+    );
     let overlay_exec = req
         .get("quintOverlaySource")
         .and_then(Value::as_str)
@@ -611,6 +620,12 @@ pub(crate) fn run_review_flow_step_json(
             {
                 obj.insert("modelId".to_owned(), json!(m));
             }
+            if !obj.contains_key("reproSandbox")
+                && !obj.contains_key("reproLimits")
+                && let Some(rs) = req.get("reproSandbox").or_else(|| req.get("reproLimits"))
+            {
+                obj.insert("reproSandbox".to_owned(), rs.clone());
+            }
         }
         let receipt = super::repro_sandbox::run_repro_witness_sandbox(&spec, session_opt)?;
         repro_sandbox_executions.push(receipt.clone());
@@ -665,6 +680,12 @@ pub(crate) fn run_review_flow_step_json(
                 && let Some(ref m) = live_model_id
             {
                 obj.insert("modelId".to_owned(), json!(m));
+            }
+            if !obj.contains_key("reproSandbox")
+                && !obj.contains_key("reproLimits")
+                && let Some(rs) = req.get("reproSandbox").or_else(|| req.get("reproLimits"))
+            {
+                obj.insert("reproSandbox".to_owned(), rs.clone());
             }
         }
         let receipt = super::repro_sandbox::run_trace_conformance_sandbox(

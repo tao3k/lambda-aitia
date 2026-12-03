@@ -16,6 +16,9 @@
         (only-in :tao3k/yuanxu/configuration/json config-defaults)
         (rename-in (only-in :deterministic-engineering/config Config)
                    (Config DeDefaultConfig))
+        (only-in :deterministic-engineering/library/verification-flow/objects
+                 FormalMethodResponsibilityMatrix
+                 route-formal-method-for-obligation)
         (only-in :deterministic-engineering/library/verification-flow/monitoring-projection
                  DeModuleMonitoringCatalog
                  lookup-de-monitoring-spec
@@ -49,7 +52,12 @@
         (only-in :deterministic-engineering/library/org-contracts/ascent-overlay
                  parse-ascent-overlay-org
                  parse-ascent-overlay-sexp
-                 evaluate-ai-ascent-overlay))
+                 evaluate-ai-ascent-overlay)
+        (only-in :deterministic-engineering/library/org-contracts/progressive-library-mount
+                 project-progressive-library-mount-org)
+        (only-in :deterministic-engineering/library/org-contracts/formal-overlay-gate
+                 evaluate-lean-overlay-semantics
+                 evaluate-quint-overlay-semantics))
 
 (export DeDefaultConfig
         DeConfigInterface
@@ -72,6 +80,8 @@
       formal-library-catalog: DeFormalLibraryCatalog
       lookup-formal-library: lookup-de-formal-library-entry
       project-formal-library: project-formal-library-catalog-for-modules
+      formal-method-matrix: FormalMethodResponsibilityMatrix
+      route-formal-method: route-formal-method-for-obligation
       evaluate-dynamic-dag: evaluate-dynamic-verification-dag
       parse-org-catalog: parse-de-org-catalog
       resolve-subdomain-toggles: resolve-de-subdomain-toggles
@@ -91,4 +101,7 @@
       project-de-config-schema: project-de-config-schema
       parse-ascent-overlay-org: parse-ascent-overlay-org
       parse-ascent-overlay-sexp: parse-ascent-overlay-sexp
-      evaluate-ai-ascent-overlay: evaluate-ai-ascent-overlay))
+      evaluate-ai-ascent-overlay: evaluate-ai-ascent-overlay
+      project-progressive-library-mount-org: project-progressive-library-mount-org
+      evaluate-lean-overlay-semantics: evaluate-lean-overlay-semantics
+      evaluate-quint-overlay-semantics: evaluate-quint-overlay-semantics))

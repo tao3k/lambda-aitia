@@ -37,31 +37,28 @@
         gitops-review-tool-schema
         gitops-review-flow-step)
 
-(def (opt-slot obj (key : :symbol) default)
+(def (opt-slot obj key default)
   (if (and (object? obj) (.slot? obj key))
     (.ref obj key)
     default))
 
-(def (non-empty-string? value) => :boolean
-  (if (and (string? value) (> (string-length value) 0)) #t #f))
+(def (non-empty-string? value)
+  (and (string? value) (> (string-length value) 0)))
 
-(def (str-has? hay needle) => :boolean
-  (if (and (string? hay) (string? needle) (> (string-length needle) 0)
-           (string-contains hay needle))
-    #t #f))
+(def (str-has? hay needle)
+  (and (string? hay) (string? needle) (> (string-length needle) 0)
+       (if (string-contains hay needle) #t #f)))
 
-(def (as-sym value) => :symbol
+(def (as-sym value)
   (cond
-   ((symbol? value) (using (value :- :symbol) value))
-   ((string? value) (string->symbol (using (value :- :string) value)))
-   (else
-    (error "expected symbol or string for ASCENT Finite-Choice scalar" value)
-    'unknown)))
+   ((symbol? value) value)
+   ((string? value) (string->symbol value))
+   (else (error "expected symbol or string for ASCENT Finite-Choice scalar" value))))
 
-(def (sym->str value) => :string
+(def (sym->str value)
   (cond
    ((symbol? value) (symbol->string value))
-   ((string? value) (using (value :- :string) value))
+   ((string? value) value)
    (else "")))
 
 (def (first-choice-value rows)
@@ -78,7 +75,7 @@
 (def +review-cas-table+ (make-hash-table))
 (def +review-cas-max-entries+ 64)
 
-(def (rule-packs-cache-key (packs :~ list?)) => :list
+(def (rule-packs-cache-key packs)
   (map (lambda (p)
          (list (opt-slot p 'pack-id "")
                (opt-slot p 'subdomain "")
@@ -89,10 +86,7 @@
                     (opt-slot p 'rules '()))))
        packs))
 
-(def (cached-diff-defense-audit
-      ctx-digest (base-ref : :string) (staged-only? : :boolean)
-      (staged-diff : :string) (unstaged-diff : :string) (base-ref-diff : :string)
-      (rule-packs :~ list?) (funflow-receipts :~ list?))
+(def (cached-diff-defense-audit ctx-digest base-ref staged-only? staged-diff unstaged-diff base-ref-diff rule-packs funflow-receipts)
   (let* ((key (and (non-empty-string? ctx-digest)
                    (list ctx-digest
                          base-ref
@@ -163,7 +157,7 @@
 
 ;; ── DE Formal Library Recommender (Declaratively Delegated to :deterministic-engineering) ─
 
-(def (take-at-most (xs :~ list?) (cap : :fixnum))
+(def (take-at-most xs cap)
   (if (<= (length xs) cap)
     xs
     (let loop ((rest xs) (n cap) (acc '()))
@@ -172,9 +166,7 @@
         (loop (cdr rest) (- n 1) (cons (car rest) acc))))))
 
 (def (recommend-de-formal-models
-      (target-repo : :string) (changed-paths :~ list?)
-      (open-edb-signals '()) (yuanxu-init-sexp #f)
-      (yuanxu-init-source "init.ss")) => :list
+      target-repo changed-paths (open-edb-signals '()) (yuanxu-init-sexp #f) (yuanxu-init-source "init.ss"))
   (let* ((project-fn (.get DeVerificationMonitoring project-monitoring))
          (proj (project-fn
                 yuanxu-init-sexp: yuanxu-init-sexp
@@ -188,7 +180,7 @@
 
 ;; ── Pre-Execution DAG Cycle Check on `(depends-on a b)` ────────────────────
 
-(def (dag-has-cycle? (edges :~ list?)) => :boolean
+(def (dag-has-cycle? edges)
   ;; edges: list of (from . to)
   (let ((adj (make-hash-table))
         (nodes '())
@@ -210,11 +202,11 @@
                     (let ((cyc (ormap dfs (or (hash-get adj u) '()))))
                       (hash-put! state u 2)
                       cyc)))))))
-      (if (ormap dfs (delete-duplicates/hash nodes)) #t #f))))
+      (ormap dfs (delete-duplicates/hash nodes)))))
 
 ;; ── Pure-Datum S-Expression Scenario Plan Parser (ZERO eval!) ──────────────
 
-(def (sexp-string-list (elems :~ list?)) => :list
+(def (sexp-string-list elems)
   (filter non-empty-string?
           (map (lambda (x)
                  (cond ((string? x) x)
@@ -282,7 +274,7 @@
           (verdict := verdict)
           (detail := detail)))))
 
-(def (parse-sexp-formal-model form (ctx-digest : :string))
+(def (parse-sexp-formal-model form ctx-digest)
   ;; (formal-model "<id>" (mode "upstream-library-reuse") (library "@deterministic-engineering/quint-models") (resolver-digest "sha256:...") (countermodel-verified #t) (proof-clean #t) (passed #t) (sidecar-vault #t))
   (if (not (and (pair? form) (eq? (car form) 'formal-model) (pair? (cdr form))))
     #f
@@ -316,7 +308,7 @@
           (passed? := passed?)
           (stored-in-sidecar-vault? := vault?)))))
 
-(def (parse-sexp-ai-report form (ctx-digest : :string))
+(def (parse-sexp-ai-report form ctx-digest)
   ;; (ai-lens-report "<lens>" (provider "...") (model-id "...") (prompt-digest "sha256:...") (engine "marlin-agent-core"))
   (if (not (and (pair? form) (eq? (car form) 'ai-lens-report) (pair? (cdr form))))
     #f
@@ -344,7 +336,7 @@
           (findings := '())
           (action-authorized? := #f)))))
 
-(def (parse-review-plan-sexp (text : :string) (ctx-digest ""))
+(def (parse-review-plan-sexp text (ctx-digest ""))
   (let ((parsed
          (with-catch
           (lambda (e) (cons 'parse-error (object->string e)))
@@ -446,9 +438,7 @@
 ;; ── Native Lean-Verified `gerbil-ascent` Finite-Choice Solver ──────────────
 
 (def (solve-review-finite-choice
-      ctx-digest (diff-res :~ object?) (ascent-res :~ object?)
-      (open-branches :~ list?) (refuted-branches :~ list?) (probes :~ list?)
-      (human-approved? : :boolean) (plan-floor-violation? : :boolean))
+      ctx-digest diff-res ascent-res open-branches refuted-branches probes human-approved? plan-floor-violation?)
   (let* ((cut-sym (as-sym (if (non-empty-string? ctx-digest)
                             (string-append "cut:" ctx-digest)
                             "cut:live")))
@@ -591,7 +581,7 @@
    "  (check \"<name>\" passed|failed) (required-lenses \"correctness\" \"security\" \"api-regression\" \"nasa-swe146\")"
    "FORBIDDEN (fail-closed, 0 worlds): disable-core-floor, skip-g2, authorize-action, fenced-in-prefix, eval"))
 
-(def (detect-active-languages (changed-paths :~ list?)) => :list
+(def (detect-active-languages changed-paths)
   (let ((langs
          (delete-duplicates/hash
           (filter-map
@@ -606,9 +596,7 @@
            changed-paths))))
     (if (null? langs) '("rust" "scheme") langs)))
 
-(def (render-sexp-plan-template (repo-hint : :string) (base-ref : :string)
-                                (target-repo : :string) (changed-paths :~ list?)
-                                (recs :~ list?)) => :string
+(def (render-sexp-plan-template repo-hint base-ref target-repo changed-paths recs)
   (let* ((langs (detect-active-languages changed-paths))
          (lang-str (string-join (map (lambda (l) (string-append "\"" l "\"")) langs) " "))
          (top-rec (and (pair? recs) (car recs)))
@@ -633,7 +621,7 @@
      "      (tokens-all \"forbidden_pattern\")\n"
      "      (detail \"Describe domain-specific invariant\"))))")))
 
-(def (render-quint-overlay-template (recs :~ list?)) => :string
+(def (render-quint-overlay-template recs)
   (let* ((qrec (let loop ((xs recs))
                  (cond
                   ((null? xs) #f)
@@ -647,7 +635,7 @@
            "// `val safety: bool = ...`, >=1 positive `run ...Test`, and >=1 `*Countermodel*Test`.")
      "\n")))
 
-(def (render-lean-overlay-template (recs :~ list?)) => :string
+(def (render-lean-overlay-template recs)
   (let* ((lrec (let loop ((xs recs))
                  (cond
                   ((null? xs) #f)
@@ -673,8 +661,7 @@
        := "Read-only FunFlow/ASCENT SDLC Git/JJ review oracle. Turn 1: call with {} or {repo} to discover live gix/jj-lib diff state, DE G2 findings, recommended DE Quint/Lean models, dslGrammar, repo-tailored (aitia-review-plan ...) sexpPlanTemplate, quintOverlayTemplate, and leanOverlayTemplate. Turn 2+: pass planSexp (zero-eval S-expr) with open-branches, probes (supports/refutes), subdomain rule-pack, and optional quintOverlaySource / leanOverlaySource (executed live by `quint` / `lean` kernel in an isolated sidecar vault with MR05 @countermodel verification) to converge worlds via ASCENT relational-choice-solve. Never executes writes.")))
 
 (def (build-progressive-choices
-      (repo-hint : :string) (base-ref : :string) ctx-digest
-      (diff-res :~ object?) (ascent-res :~ object?) (fenced-admitted? : :boolean)) => :list
+      repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?)
   (let* ((g2-findings (.get diff-res g2-findings))
          (missing-lenses (.get ascent-res missing-lenses))
          (unaddressed (.get ascent-res unaddressed-high-findings))
@@ -1084,6 +1071,57 @@
          (lean-discharged? (and (member "ev:lean-proof" observed-overlay-evidence) #t))
          (emit-quint-template? (or (not cfg-explicit?) (.ref resolved-de-config 'quint-enabled?)))
          (emit-lean-template? (or (not cfg-explicit?) (.ref resolved-de-config 'lean-enabled?)))
+         ;; Pure-Scheme Progressive Org Formal-Library Mount & Overlay Semantic Gate (Phase 27)
+         (all-cat-entries
+          (if (non-empty-string? de-catalog-org)
+            ((.get DeVerificationMonitoring parse-org-catalog) de-catalog-org)
+            '()))
+         (enabled-mod-ids (opt-slot de-proj 'enabled-modules '()))
+         (dyn-mod-ids (opt-slot de-proj 'de-dynamic-matched-modules '()))
+         (activated-cat-entries
+          (let* ((matched (filter (lambda (e) (and (member (.ref e 'module-id) enabled-mod-ids) #t))
+                                  all-cat-entries))
+                 (priority (filter (lambda (e)
+                                     (or (and (member (.ref e 'module-id) ai-explicit-mods) #t)
+                                         (and (member (.ref e 'module-id) dyn-mod-ids) #t)))
+                                   matched))
+                 (rest (filter (lambda (e) (not (member e priority))) matched)))
+            (append priority rest)))
+         (expected-quint-de-mods
+          (delete-duplicates/hash
+           (filter-map (lambda (e)
+                         (let ((p (.ref e 'quint-import-path)))
+                           (and (non-empty-string? p) p)))
+                       (take-at-most activated-cat-entries 4))))
+         (expected-lean-de-mods
+          (delete-duplicates/hash
+           (filter-map (lambda (e)
+                         (let ((m (.ref e 'lean-module)))
+                           (and (non-empty-string? m) m)))
+                       (take-at-most activated-cat-entries 4))))
+         (raw-quint-overlay-src (opt-slot input 'quint-overlay-source #f))
+         (raw-lean-overlay-src (opt-slot input 'lean-overlay-source #f))
+         (quint-overlay-gate
+          (and (non-empty-string? raw-quint-overlay-src)
+               ((.get DeVerificationMonitoring evaluate-quint-overlay-semantics)
+                raw-quint-overlay-src expected-quint-de-mods)))
+         (lean-overlay-gate
+          (and (non-empty-string? raw-lean-overlay-src)
+               ((.get DeVerificationMonitoring evaluate-lean-overlay-semantics)
+                raw-lean-overlay-src expected-lean-de-mods)))
+         (formal-overlay-gate-valid?
+          (and (or (not quint-overlay-gate) (.ref quint-overlay-gate 'valid?))
+               (or (not lean-overlay-gate) (.ref lean-overlay-gate 'valid?))))
+         (progressive-lib-mount
+          ((.get DeVerificationMonitoring project-progressive-library-mount-org)
+           activated-cat-entries
+           (opt-slot input 'formal-library-sources '())
+           quint-enabled?: (or (.ref resolved-de-config 'quint-enabled?)
+                               (and (not cfg-explicit?) (pair? activated-cat-entries)))
+           lean-enabled?: (.ref resolved-de-config 'lean-enabled?)
+           quint-discharged?: quint-discharged?
+           lean-discharged?: lean-discharged?
+           force-disclose?: (not formal-overlay-gate-valid?)))
          ;; Token-budgeted progressive self-discovery: emit full grammar/template on Turn 1
          ;; (`discover`), on any invalid plan/choice (`selfHealing`), or on `deep-spec`;
          ;; omit bulky grammar/template on Turn 2+ valid plans to save ~60% LLM tokens!
@@ -1093,6 +1131,7 @@
               (not yuanxu-valid?)
               (not de-config-valid?)
               (not ascent-overlay-valid?)
+              (not formal-overlay-gate-valid?)
               (not requested-choice)
               (equal? requested-choice "discover")
               (equal? disclosure "deep-spec")))
@@ -1100,6 +1139,16 @@
                    repo-hint base-ref ctx-digest diff-res ascent-res fenced-admitted?))
          (self-healing
           (cond
+           ((not formal-overlay-gate-valid?)
+            (let* ((hints (filter non-empty-string?
+                                  (list (and quint-overlay-gate (not (.ref quint-overlay-gate 'valid?))
+                                             (.ref quint-overlay-gate 'org-self-healing-hint))
+                                        (and lean-overlay-gate (not (.ref lean-overlay-gate 'valid?))
+                                             (.ref lean-overlay-gate 'org-self-healing-hint))))))
+              (.o (rejected-choice := (or requested-choice "validate-plan"))
+                  (message := (string-append "DE Scheme Formal Overlay Gate refused overlay: "
+                                             (string-join hints "\n")))
+                  (valid-choice-ids := (map (lambda (c) (.get c choice-id)) choices)))))
            ((not ascent-overlay-valid?)
             (.o (rejected-choice := (or requested-choice "discover"))
                 (message := (string-append "AI ASCENT overlay refused (Core Floor anti-downgrade): "
@@ -1214,11 +1263,13 @@
                         (cons "ascent-overlay-anti-downgrade-refused" b)))
                  (b (if (.ref ascent-overlay 'valid?) b
                         (cons "invalid-ascent-overlay" b)))
+                 (b (if formal-overlay-gate-valid? b
+                        (cons "formal-overlay-semantic-gate-refused" b)))
                  (b (if dyn-dag-admitted? b (cons "dynamic-verification-dag-refused" b))))
             (delete-duplicates/hash b))))
     (.o (:: @ FunflowReviewFrontier.)
         (choice-accepted? := (and choice-valid? yuanxu-valid? dyn-dag-admitted?
-                                  de-config-valid? ascent-overlay-valid?))
+                                  de-config-valid? ascent-overlay-valid? formal-overlay-gate-valid?))
         (requested-choice := (or requested-choice "discover"))
         (disclosure-level := disclosure)
         (emit-teaching-kit? := emit-teaching-kit?)
@@ -1229,13 +1280,16 @@
         (de-config-lean-discharged? := lean-discharged?)
         (de-config-schema := de-config-schema-proj)
         (ascent-overlay-evaluation := ascent-overlay)
+        (progressive-library-mount := progressive-lib-mount)
+        (quint-overlay-semantic-gate := quint-overlay-gate)
+        (lean-overlay-semantic-gate := lean-overlay-gate)
         (engineering-metrics := eng-metrics)
         (org-contract := org-contract-proj)
         (org-dossier-validation := org-dossier-validation)
         (dynamic-dag-evaluation := dyn-dag-eval)
-        (epistemic-status := epistemic-status)
+        (epistemic-status := (if formal-overlay-gate-valid? epistemic-status "Refuted"))
         (world-count := world-count)
-        (admissible? := (and choice-valid? admissible?))
+        (admissible? := (and choice-valid? admissible? formal-overlay-gate-valid?))
         (fenced-tail-admitted? := fenced-admitted?)
         (open-obligations := merged-open-obligations)
         (supported-obligations := merged-supported-obligations)
