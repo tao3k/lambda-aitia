@@ -147,6 +147,45 @@ fn anti_junk_formalization_gate_rejects_vacuous_quint_and_lean_overlays() {
             .is_some_and(|a| a.len() >= 2),
         "expected Lean junk findings: {l_out}"
     );
+
+    // Phase 26: General syntactic reflexive identities (`2 = 2`, `x = x`) and domainless
+    // ground-arithmetic overlays MUST also be rejected fail-closed.
+    let junk_refl_const = "-- @countermodel\ntheorem t : 2 = 2 := rfl\ntheorem idCountermodel (x : Nat) :\n  x = x := by rfl\n";
+    let l_refl = run_ephemeral_lean_overlay(junk_refl_const, Some("JunkRefl.lean"), &ctx, None);
+    assert_eq!(l_refl["passed"], json!(false));
+    assert!(
+        l_refl["junkFormalizationFindings"]
+            .as_array()
+            .is_some_and(|a| a.len() >= 2),
+        "expected reflexive identity findings: {l_refl}"
+    );
+
+    let junk_domainless = "-- @countermodel\ntheorem add_one : 1 + 1 = 2 := by decide\ntheorem addCountermodel : 2 + 2 = 4 := rfl\n";
+    let l_dom = run_ephemeral_lean_overlay(junk_domainless, Some("JunkDomainless.lean"), &ctx, None);
+    assert_eq!(l_dom["passed"], json!(false));
+    assert!(
+        l_dom["junkFormalizationFindings"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v.as_str().unwrap_or("").contains("domainless"))),
+        "expected domainless overlay finding: {l_dom}"
+    );
+
+    // Legitimate standalone overlay WITH domain `def` + non-reflexive countermodel witness passes junk check.
+    if resolve_de_lean_models_env().is_some() {
+        let real_domain_lean = r#"-- @countermodel
+def clampCap (cap : Int) : Int := if cap < 0 then 0 else cap
+
+theorem clampCapNonNeg (n : Int) (h : 0 ≤ n) : clampCap n = n := by
+  unfold clampCap
+  split <;> omega
+
+theorem negativeCapCountermodel : clampCap (-1) = 0 := rfl
+"#;
+        let l_real =
+            run_ephemeral_lean_overlay(real_domain_lean, Some("RealDomain.lean"), &ctx, None);
+        assert_eq!(l_real["passed"], json!(true), "real domain overlay should pass: {l_real}");
+        assert_eq!(l_real["proofClean"], json!(true));
+    }
 }
 
 #[test]

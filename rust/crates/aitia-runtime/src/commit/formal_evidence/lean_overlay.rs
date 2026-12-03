@@ -91,35 +91,234 @@ fn extract_lean_de_imports(source: &str) -> Vec<String> {
     out
 }
 
-/// P4 / Anti-Junk-Formalization Gate for Lean 4 overlays (aligned with NeurIPS 2026
-/// Guard-Aware Junk-Value Linter): rejects vacuous tautologies (`: True`, `: 0 = 0`,
-/// `: 1 = 1`, `False ->` / `False →` antecedent collapse, and trivial `True.intro` proofs).
-fn detect_lean_junk_formalization(source: &str) -> Vec<String> {
-    let mut findings = Vec::new();
-    for (idx, line) in source.lines().enumerate() {
+/// Strip line (`-- ...`) comments and detect whether the overlay defines at least
+/// one domain model item (`def`, `structure`, `inductive`, `abbrev`, `class`, `opaque`).
+fn has_lean_domain_definition(source: &str) -> bool {
+    for line in source.lines() {
         let code = line.split("--").next().unwrap_or("").trim();
-        if code.is_empty() {
-            continue;
-        }
-        let line_no = idx + 1;
-        if code.starts_with("theorem ") || code.starts_with("lemma ") {
-            if code.contains(": True :=")
-                || code.ends_with(": True")
-                || code.contains(":= True.intro")
-                || code.contains(":= trivial")
-            {
-                findings.push(format!("line {line_no}: vacuous `True` theorem"));
-            }
-            if code.contains(": 0 = 0") || code.contains(": 1 = 1") {
-                findings.push(format!("line {line_no}: vacuous constant-identity theorem"));
-            }
-            if code.contains("False ->") || code.contains("False →") {
-                findings.push(format!(
-                    "line {line_no}: vacuous `False -> ...` ex-falso theorem"
-                ));
-            }
+        let trimmed = code
+            .strip_prefix("private ")
+            .or_else(|| code.strip_prefix("protected "))
+            .or_else(|| code.strip_prefix("noncomputable "))
+            .unwrap_or(code)
+            .trim_start();
+        if trimmed.starts_with("def ")
+            || trimmed.starts_with("structure ")
+            || trimmed.starts_with("inductive ")
+            || trimmed.starts_with("abbrev ")
+            || trimmed.starts_with("class ")
+            || trimmed.starts_with("opaque ")
+        {
+            return true;
         }
     }
+    false
+}
+
+/// Extract `(start_line, signature_before_assign, body_after_assign)` for each
+/// `theorem` / `lemma` declaration, supporting multi-line headers and bodies.
+fn extract_lean_theorem_blocks(source: &str) -> Vec<(usize, String, String)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut blocks = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let code = lines[i].split("--").next().unwrap_or("").trim();
+        let unprefixed = code
+            .strip_prefix("private ")
+            .or_else(|| code.strip_prefix("protected "))
+            .unwrap_or(code)
+            .trim_start();
+        if unprefixed.starts_with("theorem ") || unprefixed.starts_with("lemma ") {
+            let start_line = i + 1;
+            let mut joined = unprefixed.to_owned();
+            let mut j = i + 1;
+            while j < lines.len() {
+                let next_code = lines[j].split("--").next().unwrap_or("").trim();
+                let next_unp = next_code
+                    .strip_prefix("private ")
+                    .or_else(|| next_code.strip_prefix("protected "))
+                    .or_else(|| next_code.strip_prefix("noncomputable "))
+                    .unwrap_or(next_code)
+                    .trim_start();
+                if next_unp.starts_with("theorem ")
+                    || next_unp.starts_with("lemma ")
+                    || next_unp.starts_with("def ")
+                    || next_unp.starts_with("structure ")
+                    || next_unp.starts_with("inductive ")
+                    || next_unp.starts_with("abbrev ")
+                    || next_unp.starts_with("end ")
+                    || next_unp.starts_with("namespace ")
+                {
+                    break;
+                }
+                if !next_code.is_empty() {
+                    joined.push(' ');
+                    joined.push_str(next_code);
+                }
+                j += 1;
+            }
+            let (sig, body) = match joined.split_once(":=") {
+                Some((s, b)) => (s.trim().to_owned(), b.trim().to_owned()),
+                None => (joined.trim().to_owned(), String::new()),
+            };
+            blocks.push((start_line, sig, body));
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    blocks
+}
+
+/// Extract the return proposition after the theorem's top-level `:` (skipping
+/// `(...)`, `{...}`, `[...]` binders).
+fn extract_theorem_return_prop(sig: &str) -> Option<&str> {
+    let bytes = sig.as_bytes();
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth = depth.saturating_sub(1),
+            b':' if depth == 0 => {
+                // Skip `:=` if somehow encountered.
+                if i + 1 < bytes.len() && bytes[i + 1] == b'=' {
+                    i += 2;
+                    continue;
+                }
+                return Some(sig[i + 1..].trim());
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// True when `prop` is a syntactic reflexive identity `lhs = rhs` where
+/// normalized `lhs == rhs` (e.g. `0 = 0`, `2 = 2`, `x = x`, `true = true`,
+/// `(n + 1) = (n + 1)`).
+fn is_syntactic_reflexive_identity(prop: &str) -> bool {
+    let bytes = prop.as_bytes();
+    let mut depth = 0usize;
+    let mut eq_pos = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 => {
+                let prev = i.checked_sub(1).map(|k| bytes[k]);
+                let next = bytes.get(i + 1).copied();
+                let is_compound = matches!(prev, Some(b'!' | b'<' | b'>' | b':' | b'='))
+                    || matches!(next, Some(b'=' | b'>'));
+                if !is_compound {
+                    if eq_pos.is_some() {
+                        // Multiple top-level `=` (unlikely in simple prop) -> bail conservatively.
+                        return false;
+                    }
+                    eq_pos = Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let Some(pos) = eq_pos else {
+        return false;
+    };
+    let norm = |s: &str| -> String {
+        let mut t = s.trim();
+        while t.starts_with('(') && t.ends_with(')') && t.len() >= 2 {
+            let inner = &t[1..t.len() - 1];
+            let mut d = 0i32;
+            let mut balanced = true;
+            for ch in inner.chars() {
+                match ch {
+                    '(' => d += 1,
+                    ')' => {
+                        d -= 1;
+                        if d < 0 {
+                            balanced = false;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if balanced && d == 0 {
+                t = inner.trim();
+            } else {
+                break;
+            }
+        }
+        t.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let lhs = norm(&prop[..pos]);
+    let rhs = norm(&prop[pos + 1..]);
+    !lhs.is_empty() && lhs == rhs
+}
+
+fn is_trivial_ground_proof_body(body: &str) -> bool {
+    let normalized = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        normalized.as_str(),
+        "rfl"
+            | "by rfl"
+            | "trivial"
+            | "by trivial"
+            | "True.intro"
+            | "by decide"
+            | "decide"
+            | "by simp"
+            | "by omega"
+    ) || normalized.starts_with("Eq.refl ")
+}
+
+/// P4 / Anti-Junk-Formalization Gate for Lean 4 overlays (aligned with NeurIPS 2026
+/// Guard-Aware Junk-Value Linter): rejects vacuous tautologies (`: True`, `False ->`,
+/// syntactic reflexive identities `a = a` / `2 = 2` / `x = x`), and domainless
+/// overlays that declare zero domain definitions (`def`/`structure`/`inductive`/`abbrev`)
+/// and zero DE imports while proving only trivial ground tactics (`rfl`/`decide`/`simp`/`omega`).
+fn detect_lean_junk_formalization(source: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let blocks = extract_lean_theorem_blocks(source);
+    let mut all_trivial_ground = !blocks.is_empty();
+
+    for (line_no, sig, body) in &blocks {
+        let prop = extract_theorem_return_prop(sig).unwrap_or("");
+        if prop == "True"
+            || body == "True.intro"
+            || body == "trivial"
+            || body == "by trivial"
+        {
+            findings.push(format!("line {line_no}: vacuous `True` theorem"));
+        }
+        if prop.contains("False ->") || prop.contains("False →") {
+            findings.push(format!(
+                "line {line_no}: vacuous `False -> ...` ex-falso theorem"
+            ));
+        }
+        if is_syntactic_reflexive_identity(prop) {
+            findings.push(format!(
+                "line {line_no}: vacuous reflexive identity theorem `{prop}` (lhs == rhs)"
+            ));
+        }
+        if !is_trivial_ground_proof_body(body) {
+            all_trivial_ground = false;
+        }
+    }
+
+    if all_trivial_ground
+        && !has_lean_domain_definition(source)
+        && extract_lean_de_imports(source).is_empty()
+    {
+        findings.push(
+            "domainless Lean overlay: declares zero domain definitions (def/structure/inductive/abbrev) and zero DE library imports while proving only trivial ground tactics; formalize the target state/transition instead"
+                .to_owned(),
+        );
+    }
+
     findings
 }
 
