@@ -463,10 +463,8 @@ pub(crate) fn run_review_flow_step_json(
 
     // Machine-execute optional LLM-authored Quint 0.33 ephemeral overlay strictly inside an
     // isolated sidecar vault and bind its verified result into Scheme ASCENT (fail-closed!).
-    let quint_bound_steps = super::de_library_loader::extract_quint_bound_max_steps_hint(
-        req,
-        project_de_cfg.as_ref(),
-    );
+    let quint_bound_steps =
+        super::de_library_loader::extract_quint_bound_max_steps_hint(req, project_de_cfg.as_ref());
     let overlay_exec = req
         .get("quintOverlaySource")
         .and_then(Value::as_str)

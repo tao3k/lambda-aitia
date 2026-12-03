@@ -141,9 +141,9 @@ fn is_safe_git_rev(rev: &str) -> bool {
     !rev.is_empty()
         && rev.len() <= 128
         && !rev.starts_with('-')
-        && rev
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'^' | b'~'))
+        && rev.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/' | b'^' | b'~')
+        })
 }
 
 fn run_git_capture(root: &Path, args: &[&str]) -> Option<String> {
@@ -204,11 +204,8 @@ pub(crate) fn load_dynamic_de_org_catalog(
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "worktree".to_owned());
-            let dirty = run_git_capture(
-                &root,
-                &["status", "--porcelain=v1", "--", "catalog"],
-            )
-            .is_some_and(|s| !s.trim().is_empty());
+            let dirty = run_git_capture(&root, &["status", "--porcelain=v1", "--", "catalog"])
+                .is_some_and(|s| !s.trim().is_empty());
             let rev_label = if dirty {
                 format!("{head_oid}-worktree")
             } else {
@@ -269,7 +266,9 @@ fn read_bounded_source_excerpt(path: &Path) -> Option<String> {
     let raw = std::fs::read_to_string(path).ok()?;
     let mut out = String::new();
     for (idx, line) in raw.lines().enumerate() {
-        if idx >= MAX_FORMAL_LIB_EXCERPT_LINES || out.len() + line.len() + 1 > MAX_FORMAL_LIB_EXCERPT_BYTES {
+        if idx >= MAX_FORMAL_LIB_EXCERPT_LINES
+            || out.len() + line.len() + 1 > MAX_FORMAL_LIB_EXCERPT_BYTES
+        {
             break;
         }
         if idx > 0 {
@@ -285,7 +284,9 @@ fn read_bounded_source_excerpt(path: &Path) -> Option<String> {
 /// without performing any semantic parsing or policy decisions in Rust.
 /// Scheme (`progressive-library-mount.ss`) owns 100% of module selection,
 /// signature extraction, progressive gating, and Org rendering.
-pub(crate) fn load_formal_library_source_excerpts(catalog_org_text: &str) -> Vec<serde_json::Value> {
+pub(crate) fn load_formal_library_source_excerpts(
+    catalog_org_text: &str,
+) -> Vec<serde_json::Value> {
     let de_root = resolve_de_library_root();
     let quint_root = std::env::var_os("DE_QUINT_MODELS_ROOT")
         .filter(|v| !v.is_empty())
