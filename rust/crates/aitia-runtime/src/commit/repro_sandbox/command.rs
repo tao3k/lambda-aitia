@@ -94,7 +94,7 @@ pub(crate) fn parse_allowlisted_repro_argv(spec: &Value) -> Result<(Vec<String>,
     };
     if !admitted {
         return Err(err(format!(
-            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, gerbil-sut <run|diff-o0-o1> <file.ss>, pytest, bun test, ctest, cc-test, c++-test, zig test)",
+            "Refused non-allowlisted reproCommand `{}` (allowed: cargo test, go test, gxi <file.ss>, gerbil-sut <run|run-o1|diff-o0-o1> <file.ss>, pytest, bun test, ctest, cc-test, c++-test, zig test)",
             argv.join(" ")
         )));
     }
@@ -585,7 +585,24 @@ pub(super) fn run_bounded_sandbox_cmd_inner_with_limit(
                         .wait()
                         .map_err(|e| err(format!("failed reaping timed-out repro runner: {e}")))?;
                 }
-                std::thread::sleep(Duration::from_millis(25));
+                // Avoid both `std::thread::sleep` (`nanosleep` EINVAL panic on Darwin)
+                // and `Condvar::wait_timeout` (`pthread_cond_timedwait` EINTR panic) under
+                // Gambit's SIGVTALRM heartbeat timer; `rustix::event::poll` returns `Err(EINTR)`
+                // cleanly without panicking.
+                #[cfg(unix)]
+                {
+                    let _ = rustix::event::poll(
+                        &mut [],
+                        Some(&rustix::event::Timespec {
+                            tv_sec: 0,
+                            tv_nsec: 25_000_000,
+                        }),
+                    );
+                }
+                #[cfg(not(unix))]
+                {
+                    std::thread::sleep(Duration::from_millis(25));
+                }
             }
             Err(e) => {
                 kill_sandbox_process_tree(&mut child);

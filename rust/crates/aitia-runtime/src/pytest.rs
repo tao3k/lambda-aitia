@@ -489,7 +489,13 @@ fn stop_group(child: &mut Child) -> io::Result<()> {
         // Darwin may deny a signal while the group leader is exiting.
         // Reap it when available, then verify that the group can be stopped.
         child.try_wait()?;
-        std::thread::sleep(Duration::from_millis(5));
+        let _ = poll(
+            &mut [],
+            Some(&Timespec {
+                tv_sec: 0,
+                tv_nsec: 5_000_000,
+            }),
+        );
     };
     match signal {
         Ok(()) | Err(Errno::SRCH) => {}

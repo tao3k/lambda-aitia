@@ -186,6 +186,67 @@ pub(crate) fn run_repro_witness_sandbox(
         }
     }
 
+    let mut ephemeral_patch_replacements: Vec<(PathBuf, String, String)> = Vec::new();
+    if let Some(arr) = req.get("patchReplacements").and_then(Value::as_array) {
+        if arr.len() > limits.max_patch_files {
+            return Err(err(format!(
+                "patchReplacements exceeds configured maxPatchFiles ({}) bound",
+                limits.max_patch_files
+            )));
+        }
+        let mut total_bytes = 0usize;
+        for item in arr {
+            let path_raw = item["path"]
+                .as_str()
+                .ok_or_else(|| err("patchReplacements entry requires `path`"))?;
+            let old_text = item["oldText"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| err("patchReplacements entry requires non-empty `oldText`"))?;
+            let new_text = item["newText"]
+                .as_str()
+                .ok_or_else(|| err("patchReplacements entry requires `newText`"))?;
+            total_bytes = total_bytes
+                .saturating_add(old_text.len())
+                .saturating_add(new_text.len());
+            if total_bytes > limits.max_patch_source_bytes {
+                return Err(err(format!(
+                    "patchReplacements total size exceeds configured maxPatchSourceBytes ({}) bound",
+                    limits.max_patch_source_bytes
+                )));
+            }
+            ephemeral_patch_replacements.push((
+                validate_safe_rel_path(path_raw)?,
+                old_text.to_owned(),
+                new_text.to_owned(),
+            ));
+        }
+    }
+
+    // Gap 13 (Anti-Text-Oracle guard): Scheme (.ss/.scm/.sld) patches must execute
+    // real Scheme via `gerbil-sut` or `gxi`, never `pytest`/`python` text parsers.
+    let patches_scheme = ephemeral_patch_file
+        .iter()
+        .map(|(p, _)| p)
+        .chain(ephemeral_patch_files.iter().map(|(p, _)| p))
+        .chain(ephemeral_patch_replacements.iter().map(|(p, _, _)| p))
+        .any(|p| {
+            matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("ss" | "scm" | "sld")
+            )
+        });
+    if patches_scheme
+        && matches!(
+            argv.first().map(String::as_str),
+            Some("pytest" | "python" | "python3")
+        )
+    {
+        return Err(err(
+            "anti-text-oracle violation: Scheme (.ss/.scm) patches must be verified with `gerbil-sut diff-o0-o1`, `gerbil-sut run-o1`, `gerbil-sut run`, or `gxi`, never `pytest`/`python` source-text parsers",
+        ));
+    }
+
     let timeout_secs = match req.get("timeoutSecs").and_then(Value::as_u64) {
         Some(n) if (1..=limits.max_timeout_secs).contains(&n) => n,
         Some(n) => {
@@ -249,7 +310,8 @@ pub(crate) fn run_repro_witness_sandbox(
     //    and `candidatePatchDiff` stay a pure 1:1 diff of the candidate patch alone.
     let has_ephemeral_patch = ephemeral_patch_diff.is_some()
         || ephemeral_patch_file.is_some()
-        || !ephemeral_patch_files.is_empty();
+        || !ephemeral_patch_files.is_empty()
+        || !ephemeral_patch_replacements.is_empty();
     let cand_commit = if has_ephemeral_patch {
         &vcs.base_commit
     } else {
@@ -268,6 +330,35 @@ pub(crate) fn run_repro_witness_sandbox(
     }
     for (rel_path, source) in &ephemeral_patch_files {
         inject_repro_test_file(cand_wt.path(), rel_path, source)?;
+    }
+    for (rel_path, old_text, new_text) in &ephemeral_patch_replacements {
+        let full_path = cand_wt.path().join(rel_path);
+        let original = std::fs::read_to_string(&full_path).map_err(|e| {
+            err(format!(
+                "patchReplacements failed reading `{}` in isolated worktree: {e}",
+                rel_path.display()
+            ))
+        })?;
+        let match_count = original.matches(old_text.as_str()).count();
+        if match_count == 0 {
+            return Err(err(format!(
+                "patchReplacements `oldText` not found in `{}`",
+                rel_path.display()
+            )));
+        }
+        if match_count > 1 {
+            return Err(err(format!(
+                "patchReplacements `oldText` matched {match_count} locations in `{}`; include more surrounding lines for a unique match",
+                rel_path.display()
+            )));
+        }
+        let updated = original.replacen(old_text.as_str(), new_text.as_str(), 1);
+        std::fs::write(&full_path, updated).map_err(|e| {
+            err(format!(
+                "patchReplacements failed writing `{}` in isolated worktree: {e}",
+                rel_path.display()
+            ))
+        })?;
     }
 
     // 4. Phase 3 — Native Gerbil Scheme G2 anti-cheating audit (zero TS/Bun/Node).
@@ -310,6 +401,10 @@ pub(crate) fn run_repro_witness_sandbox(
                 if ephemeral_patch_file
                     .as_ref()
                     .is_some_and(|(p, _)| p == rel_path)
+                    || ephemeral_patch_files.iter().any(|(p, _)| p == rel_path)
+                    || ephemeral_patch_replacements
+                        .iter()
+                        .any(|(p, _, _)| p == rel_path)
                 {
                     return Err(err("functionalTestPath must be distinct from patchPath"));
                 }

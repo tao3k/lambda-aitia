@@ -6,6 +6,10 @@
 //!
 //! Supported subcommands:
 //!   - `gerbil-sut run <repo-rel.ss>`: execute `<repo-rel.ss>` under the isolated SUT `gxi`.
+//!   - `gerbil-sut run-o1 <repo-rel.ss>`: compile `<repo-rel.ss>` with SUT `gxc -O1` (honoring
+//!     any patched compiler/runtime/builtin.ssxi overlay) and run the compiled `.o1` module
+//!     under isolated SUT `gxi`, returning its raw stdout and exit code (enables Stage 3
+//!     `@TRACE` probes to observe `-O1` optimization/lowering/SSXI behavior with `exit=0`).
 //!   - `gerbil-sut diff-o0-o1 <repo-rel.ss>`: compile `<repo-rel.ss>` with SUT `gxc` at
 //!     safe (`-O0` / no `-O`) and optimized (`-O`) modes, run both compiled `.o1` modules
 //!     via isolated SUT `gxi`, and fail closed on O1 crash/ASan error or O0-vs-O1 divergence.
@@ -35,13 +39,13 @@ pub(super) fn is_gerbil_sut_runner(bin: &str) -> bool {
 pub(super) fn validate_gerbil_sut_argv(argv: &[String]) -> Result<()> {
     if argv.len() != 3 {
         return Err(err(
-            "gerbil-sut requires exact form: `gerbil-sut run <file.ss>` or `gerbil-sut diff-o0-o1 <file.ss>`",
+            "gerbil-sut requires exact form: `gerbil-sut run <file.ss>`, `gerbil-sut run-o1 <file.ss>`, or `gerbil-sut diff-o0-o1 <file.ss>`",
         ));
     }
     let sub = argv[1].as_str();
-    if !matches!(sub, "run" | "diff-o0-o1") {
+    if !matches!(sub, "run" | "run-o1" | "diff-o0-o1") {
         return Err(err(format!(
-            "Refused unsupported gerbil-sut subcommand `{sub}` (allowed: run, diff-o0-o1)"
+            "Refused unsupported gerbil-sut subcommand `{sub}` (allowed: run, run-o1, diff-o0-o1)"
         )));
     }
     let rel = validate_safe_rel_path(&argv[2])?;
@@ -529,6 +533,68 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
             build_dir.path(),
             &sut_prefix,
             &run_env,
+        );
+    }
+
+    if sub == "run-o1" {
+        let mod_stem = safe_module_stem(&rel)?;
+        let o1_env = build_sut_env(
+            &sut_prefix,
+            build_dir.path(),
+            &[o1_lib.as_path(), overlay_lib.as_path()],
+        );
+        let o1_compile = if overlay_o1s.is_empty() {
+            let o1_compile_argv = vec![
+                gxc_bin,
+                "-O1".to_owned(),
+                "-d".to_owned(),
+                o1_lib.display().to_string(),
+                rel.display().to_string(),
+            ];
+            run_with_sut_env(
+                &o1_compile_argv,
+                cwd,
+                remaining_budget(started, timeout),
+                build_dir.path(),
+                &sut_prefix,
+                &o1_env,
+            )?
+        } else {
+            let driver = build_dir.path().join("compile_o1_overlay.ss");
+            write_overlay_compile_driver(&driver, &overlay_o1s, &rel, &o1_lib, true)?;
+            let argv = vec![gxi_bin.clone(), driver.display().to_string()];
+            run_with_sut_env(
+                &argv,
+                cwd,
+                remaining_budget(started, timeout),
+                build_dir.path(),
+                &sut_prefix,
+                &o1_env,
+            )?
+        };
+        if o1_compile.timed_out || o1_compile.exit_code != Some(0) {
+            return Ok(o1_compile);
+        }
+        let mod_id = discover_compiled_module_id(&o1_lib, &mod_stem);
+        let invoke_script = build_dir.path().join("invoke_sut_module.ss");
+        let mut invoke_src = String::new();
+        for o1 in &runtime_overlay_o1s {
+            invoke_src.push_str(&format!(
+                "(load {})\n",
+                scheme_string_literal(&o1.display().to_string())
+            ));
+        }
+        invoke_src.push_str(&format!("(import :{mod_id})\n"));
+        fs::write(&invoke_script, invoke_src)
+            .map_err(|e| err(format!("failed writing gerbil-sut module invoker: {e}")))?;
+        let invoke_argv = vec![gxi_bin, invoke_script.display().to_string()];
+        return run_with_sut_env(
+            &invoke_argv,
+            cwd,
+            remaining_budget(started, timeout),
+            build_dir.path(),
+            &sut_prefix,
+            &o1_env,
         );
     }
 

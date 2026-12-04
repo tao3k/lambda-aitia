@@ -28,6 +28,18 @@ fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
         parse_allowlisted_repro_argv(&json!({"reproCommand": ["gxi", "repro_test.ss"]})).is_ok()
     );
     assert!(
+        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gerbil-sut", "run", "probe.ss"]}))
+            .is_ok()
+    );
+    assert!(
+        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gerbil-sut", "run-o1", "probe.ss"]}))
+            .is_ok()
+    );
+    assert!(
+        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gerbil-sut", "diff-o0-o1", "repro.ss"]}))
+            .is_ok()
+    );
+    assert!(
         parse_allowlisted_repro_argv(&json!({
             "reproCommand": ["cc-test", "-fsanitize=address,undefined", "-I.", "cJSON.c", "tests/aitia_repro.c"]
         }))
@@ -281,5 +293,34 @@ fn gerbil_sut_runner_allowlist_enforces_m3_isolation_and_safe_paths() {
     assert!(
         bad_ext.is_err(),
         "non-.ss input in gerbil-sut must fail closed"
+    );
+}
+
+#[test]
+fn anti_text_oracle_rejects_pytest_for_scheme_patches() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let err = super::repro_witness::run_repro_witness_sandbox(
+        &json!({
+            "repo": dir.path().display().to_string(),
+            "witnessId": "gap13-pytest-scheme-reject",
+            "modelId": "compiler-soundness",
+            "targetLang": "scheme",
+            "itfTraceDigest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+            "reproCommand": ["pytest", "tests/test_parse_ss.py"],
+            "reproTestPath": "tests/test_parse_ss.py",
+            "reproTestSource": "def test_x(): assert False\n",
+            "patchReplacements": [{
+                "path": "src/gerbil/core/type.ss",
+                "oldText": "foo",
+                "newText": "bar"
+            }]
+        }),
+        None,
+    )
+    .expect_err("pytest on .ss patch must fail closed under Gap 13");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("anti-text-oracle"),
+        "expected anti-text-oracle diagnostic, got: {msg}"
     );
 }
