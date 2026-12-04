@@ -32,12 +32,16 @@ fn allowlist_rejects_shells_metacharacters_and_eval_flags() {
             .is_ok()
     );
     assert!(
-        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gerbil-sut", "run-o1", "probe.ss"]}))
-            .is_ok()
+        parse_allowlisted_repro_argv(
+            &json!({"reproCommand": ["gerbil-sut", "run-o1", "probe.ss"]})
+        )
+        .is_ok()
     );
     assert!(
-        parse_allowlisted_repro_argv(&json!({"reproCommand": ["gerbil-sut", "diff-o0-o1", "repro.ss"]}))
-            .is_ok()
+        parse_allowlisted_repro_argv(
+            &json!({"reproCommand": ["gerbil-sut", "diff-o0-o1", "repro.ss"]})
+        )
+        .is_ok()
     );
     assert!(
         parse_allowlisted_repro_argv(&json!({
