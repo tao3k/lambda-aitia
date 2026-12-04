@@ -153,13 +153,14 @@ test-rust-linked-program: build-rust-linked-tests
     AITIA_PROGRAM_MANIFEST='{{ build_root }}/aitia-program/program.json' timeout --foreground --signal=TERM --kill-after=5s 120s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test linked_program -- --skip commit:: --skip sysml_model:: --test-threads=4 --nocapture
     # commit:: runs ~30 linked aitia CLI invocations across 3 tests (~125s under v0.19 typed-gerbil; tao3k/gerbil#26).
     AITIA_PROGRAM_MANIFEST='{{ build_root }}/aitia-program/program.json' timeout --foreground --signal=TERM --kill-after=5s 300s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test linked_program -- commit:: --test-threads=4 --nocapture
-    AITIA_PROGRAM_MANIFEST='{{ build_root }}/aitia-program/program.json' timeout --foreground --signal=TERM --kill-after=5s 120s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test sysml_model -- --nocapture
+    # sysml_model finished 4/4 in 120.53s under v0.19 typed-gerbil runtime startup (tao3k/gerbil#26).
+    AITIA_PROGRAM_MANIFEST='{{ build_root }}/aitia-program/program.json' timeout --foreground --signal=TERM --kill-after=5s 300s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test sysml_model -- --nocapture
 
 [group('rust')]
 test-rust-project-declaration:
     test -x "${AITIA_JJ_BIN:?set AITIA_JJ_BIN}"
     AITIA_PROJECT_DECLARATION={{ quote(self_root + "/dev/qualification/project-declaration.ss") }} just build-rust-linked-tests aitia-project-declaration
-    AITIA_PROGRAM_MANIFEST={{ quote(build_root + "/aitia-project-declaration/program.json") }} timeout --foreground --signal=TERM --kill-after=5s 120s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test linked_program -- --ignored --exact compiled_project_declaration_requires_its_recorded_source --nocapture
+    AITIA_PROGRAM_MANIFEST={{ quote(build_root + "/aitia-project-declaration/program.json") }} timeout --foreground --signal=TERM --kill-after=5s 300s cargo test --locked --manifest-path rust/Cargo.toml -p aitia-runtime --features linked-program,sysml --test linked_program -- --ignored --exact compiled_project_declaration_requires_its_recorded_source --nocapture
 
 [group('rust')]
 build-rust-wheel profile="release" out=(build_root + "/aitia-wheels"): stage-rust-program
