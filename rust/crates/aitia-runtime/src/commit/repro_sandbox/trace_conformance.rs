@@ -316,7 +316,9 @@ pub(crate) fn run_trace_conformance_sandbox(
 
     let vcs = aitia_jj::observe_vcs_sidecar_state(repo_dir, base_ref)
         .map_err(|e| err(format!("TraceConformance VCS observation failed: {e}")))?;
-    let trace_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.base_commit, "trace")?;
+    // Always observe trace conformance against the audited HEAD commit (not an earlier merge-base
+    // passed via `baseRef` for PR diff scoping). When `baseRef == "HEAD"`, head == base.
+    let trace_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.head_commit, "trace")?;
 
     if let Some(probe_path_raw) = req
         .get("traceProbePath")

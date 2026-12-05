@@ -332,6 +332,9 @@
     "lean-soundness-theorem"
     "native-unit-test-probe"
     "aitia-9layer-witness"
+    "live-weaver-dual-witness"
+    "repro-witness"
+    "trace-conformance"
     "certified-dossier"
     "git-blob-unchanged"))
 
@@ -605,7 +608,11 @@
 
 (def (evaluate-coding-review-progress ev-chain (fallback-requested-subjects : :list))
   (let* ((prior-raw (%review-listify (%review-hash-or-slot ev-chain "priorEntries" 'prior-entries '())))
-         (state-raw (%review-listify (%review-hash-or-slot ev-chain "subjectStates" 'subject-states '())))
+         (state-raw
+          (let ((ss (%review-listify (%review-hash-or-slot ev-chain "subjectStates" 'subject-states '()))))
+            (if (pair? ss)
+              ss
+              (%review-listify (%review-hash-or-slot ev-chain "currentSubjects" 'current-subjects '())))))
          (cand-raw (filter non-empty-string?
                            (map sym->str (%review-listify (%review-hash-or-slot ev-chain "candidateSubjects" 'candidate-subjects '())))))
          (req-explicit (filter non-empty-string?
@@ -1545,8 +1552,6 @@
                         (not (equal? (opt-slot de-proj 'subdomain-toggle-spec "auto") "auto")))
                   12 10)))
          (cfg-explicit? (not (equal? (.ref resolved-de-config 'source-format) "none")))
-         (quint-discharged? (and (member "ev:quint-itf" observed-overlay-evidence) #t))
-         (lean-discharged? (and (member "ev:lean-proof" observed-overlay-evidence) #t))
          (emit-quint-template? (or (not cfg-explicit?) (.ref resolved-de-config 'quint-enabled?)))
          (emit-lean-template? (or (not cfg-explicit?) (.ref resolved-de-config 'lean-enabled?)))
          ;; Pure-Scheme Progressive Org Formal-Library Mount & Overlay Semantic Gate (Phase 27)
@@ -1587,9 +1592,18 @@
           (and (non-empty-string? raw-lean-overlay-src)
                ((.get DeVerificationMonitoring evaluate-lean-overlay-semantics)
                 raw-lean-overlay-src expected-lean-de-mods)))
+         (quint-overlay-valid? (or (not quint-overlay-gate) (.ref quint-overlay-gate 'valid?)))
+         (lean-overlay-valid? (or (not lean-overlay-gate) (.ref lean-overlay-gate 'valid?)))
          (formal-overlay-gate-valid?
-          (and (or (not quint-overlay-gate) (.ref quint-overlay-gate 'valid?))
-               (or (not lean-overlay-gate) (.ref lean-overlay-gate 'valid?))))
+          (and quint-overlay-valid? lean-overlay-valid?))
+         (quint-discharged?
+          (and (member "ev:quint-itf" observed-overlay-evidence)
+               quint-overlay-valid?
+               #t))
+         (lean-discharged?
+          (and (member "ev:lean-proof" observed-overlay-evidence)
+               lean-overlay-valid?
+               #t))
          (is-turn1-discovery?
           (equal? (.ref resolved-de-config 'activation-mode) "ai-on-demand-discovery"))
          (progressive-lib-mount

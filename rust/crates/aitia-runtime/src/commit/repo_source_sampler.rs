@@ -16,9 +16,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::Command;
 
-const DEFAULT_MAX_FILES: usize = 36;
-const MAX_SINGLE_FILE_BYTES: u64 = 98_304;
-const MAX_TOTAL_BYTES: usize = 327_680;
+const DEFAULT_MAX_FILES: usize = 48;
+const MAX_SINGLE_FILE_BYTES: u64 = 262_144;
+const MAX_TOTAL_BYTES: usize = 786_432;
 
 fn is_supported_source_ext(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();

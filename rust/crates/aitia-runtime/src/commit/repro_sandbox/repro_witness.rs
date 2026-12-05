@@ -287,8 +287,23 @@ pub(crate) fn run_repro_witness_sandbox(
         ),
     };
 
-    // 2. Phase 1 — Execute reproduction test against clean Base commit in isolated worktree.
-    let base_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.base_commit, "base")?;
+    let has_ephemeral_patch = ephemeral_patch_diff.is_some()
+        || ephemeral_patch_file.is_some()
+        || !ephemeral_patch_files.is_empty()
+        || !ephemeral_patch_replacements.is_empty();
+
+    // 2. Phase 1 — Execute reproduction test against the audited baseline in an isolated worktree.
+    //    When an ephemeral candidate patch is supplied (PR/HEAD audit), both `base_wt` and `cand_wt`
+    //    branch from `vcs.head_commit` so the patch is tested 1:1 on top of the audited PR HEAD
+    //    (even when `baseRef` points to an earlier merge-base for PR diff scoping). When no
+    //    ephemeral patch is supplied, `base_wt` branches from `vcs.base_commit` vs `vcs.head_commit`
+    //    + working-tree diffs.
+    let base_commit_ref = if has_ephemeral_patch {
+        &vcs.head_commit
+    } else {
+        &vcs.base_commit
+    };
+    let base_wt = IsolatedWorktreeGuard::create(repo_dir, base_commit_ref, "base")?;
     if let Some((ref rel_path, ref source)) = injected_test {
         inject_repro_test_file(base_wt.path(), rel_path, source)?;
     }
@@ -305,19 +320,10 @@ pub(crate) fn run_repro_witness_sandbox(
     };
 
     // 3. Phase 2 — Execute identical reproduction test against Candidate patch in isolated worktree.
-    //    When an ephemeral candidate patch is supplied, branch `cand_wt` directly from `base_commit`
+    //    When an ephemeral candidate patch is supplied, branch `cand_wt` directly from `head_commit`
     //    without mixing in unrelated local working-tree edits so `base_wt` vs `cand_wt`, Scheme G2,
     //    and `candidatePatchDiff` stay a pure 1:1 diff of the candidate patch alone.
-    let has_ephemeral_patch = ephemeral_patch_diff.is_some()
-        || ephemeral_patch_file.is_some()
-        || !ephemeral_patch_files.is_empty()
-        || !ephemeral_patch_replacements.is_empty();
-    let cand_commit = if has_ephemeral_patch {
-        &vcs.base_commit
-    } else {
-        &vcs.head_commit
-    };
-    let cand_wt = IsolatedWorktreeGuard::create(repo_dir, cand_commit, "cand")?;
+    let cand_wt = IsolatedWorktreeGuard::create(repo_dir, &vcs.head_commit, "cand")?;
     if !has_ephemeral_patch {
         apply_patch_to_worktree(cand_wt.path(), &staged_diff)?;
         apply_patch_to_worktree(cand_wt.path(), &unstaged_diff)?;

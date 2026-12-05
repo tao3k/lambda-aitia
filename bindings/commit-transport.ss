@@ -1135,6 +1135,8 @@
         (subdomain (if (memq 'subdomain (.all-slots h)) (.ref h 'subdomain) "adp-core"))
         (profile (if (memq 'profile (.all-slots h)) (.ref h 'profile) "de/profile/adp-core"))
         (excerpt (.ref h 'excerpt))
+        (detectorId (if (memq 'detector-id (.all-slots h)) (.ref h 'detector-id) ""))
+        (detail (if (memq 'detail (.all-slots h)) (.ref h 'detail) ""))
         (inFocus (.ref h 'in-focus?))))
 
 (def (de-config-resolution->json (rc :~ object?) (q-discharged? : :boolean) (l-discharged? : :boolean))
@@ -1229,6 +1231,9 @@
         (selfHealingHint (.ref dv 'self-healing-hint))
         (actionAuthorized (.ref dv 'action-authorized?))))
 
+(def (opt-metric (em :~ object?) (key :- :symbol) default)
+  (if (memq key (.all-slots em)) (.ref em key) default))
+
 (def (engineering-metrics->json (em :~ object?))
   (hash (schema (.ref em 'schema))
         (deLibraryRev (.ref em 'de-library-rev))
@@ -1250,6 +1255,17 @@
         (concurrencyByRule (list->hash-table (.ref em 'concurrency-by-rule)))
         (storageFindingsTotal (.ref em 'storage-findings-total))
         (storageByRule (list->hash-table (.ref em 'storage-by-rule)))
+        (staticDetectorFindingsTotal (opt-metric em 'static-detector-findings-total 0))
+        (staticDetectorByRule (list->hash-table (opt-metric em 'static-detector-by-rule '())))
+        (staticDetectorsEvaluated (list->vector (opt-metric em 'static-detectors-evaluated '())))
+        (staticDetectorRejections (list->vector (opt-metric em 'static-detector-rejections '())))
+        (aspLensHitsTotal (opt-metric em 'asp-lens-hits-total 0))
+        (aspLensByLens (list->hash-table (opt-metric em 'asp-lens-by-lens '())))
+        (aspLensTopHits
+         (list->vector
+          (map (lambda (lh) (hash (path (.ref lh 'path)) (line (.ref lh 'line))
+                                  (lens (.ref lh 'lens)) (excerpt (.ref lh 'excerpt))))
+               (opt-metric em 'asp-lens-top-hits '()))))
         (ruleContractViolations (list->vector (.ref em 'rule-contract-violations)))
         (adpTopHotspots (list->vector (map adp-hotspot->json (.ref em 'adp-top-hotspots))))
         (adpTriggeredDeModules (list->vector (.ref em 'adp-triggered-de-modules)))

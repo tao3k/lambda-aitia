@@ -103,6 +103,7 @@ fn collect_modified_compiler_sources(cwd: &Path) -> Vec<String> {
             "src/gerbil/core",
             "src/gerbil/expander",
             "src/gerbil/builtin.ssxi.ss",
+            "src/gerbil/builtin-inline-rules.ssxi.ss",
         ])
         .output()
     else {
@@ -395,14 +396,20 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
         if !cache_hit {
             let overlay_env =
                 build_sut_env(&sut_prefix, build_dir.path(), &[overlay_lib.as_path()]);
+            let is_builtin_ssxi_src = |p: &str| {
+                matches!(
+                    p,
+                    "src/gerbil/builtin.ssxi.ss" | "src/gerbil/builtin-inline-rules.ssxi.ss"
+                )
+            };
             let builtin_ssxi: Vec<String> = modified_compiler
                 .iter()
-                .filter(|p| p.as_str() == "src/gerbil/builtin.ssxi.ss")
+                .filter(|p| is_builtin_ssxi_src(p.as_str()))
                 .cloned()
                 .collect();
             let compile_mods: Vec<String> = modified_compiler
                 .iter()
-                .filter(|p| p.as_str() != "src/gerbil/builtin.ssxi.ss")
+                .filter(|p| !is_builtin_ssxi_src(p.as_str()))
                 .cloned()
                 .collect();
 
@@ -411,25 +418,46 @@ pub(super) fn run_gerbil_sut_sandbox_cmd(
                 fs::create_dir_all(&target_gerbil_dir)
                     .map_err(|e| err(format!("failed creating overlay gerbil dir: {e}")))?;
                 let ssxi_out_path = target_gerbil_dir.join("builtin.ssxi");
-                let ssxi_driver = build_dir.path().join("compile_builtin_ssxi.ss");
-                let driver_src = format!(
-                    "(import :gerbil/compiler/ir-ssxi)\n(ir-compile-builtin-ssxi {} {})\n",
-                    scheme_string_literal(
-                        &cwd.join("src/gerbil/builtin.ssxi.ss").display().to_string()
-                    ),
-                    scheme_string_literal(&ssxi_out_path.display().to_string()),
-                );
-                fs::write(&ssxi_driver, driver_src)
-                    .map_err(|e| err(format!("failed writing builtin.ssxi driver: {e}")))?;
-                let ssxi_argv = vec![gxi_bin.clone(), ssxi_driver.display().to_string()];
-                let ssxi_out = run_with_sut_env(
-                    &ssxi_argv,
-                    cwd,
-                    remaining_budget(started, timeout),
-                    build_dir.path(),
-                    &sut_prefix,
-                    &overlay_env,
-                )?;
+                let build_builtin_script = cwd.join("src/build/build-builtin-ssxi.ss");
+                let ssxi_out = if build_builtin_script.is_file() {
+                    let mut ssxi_env = overlay_env.clone();
+                    ssxi_env.push((
+                        "GERBIL_BUILTIN_SSXI".to_owned(),
+                        ssxi_out_path.display().to_string(),
+                    ));
+                    let ssxi_argv = vec![
+                        gxi_bin.clone(),
+                        build_builtin_script.display().to_string(),
+                    ];
+                    run_with_sut_env(
+                        &ssxi_argv,
+                        &cwd.join("src"),
+                        remaining_budget(started, timeout),
+                        build_dir.path(),
+                        &sut_prefix,
+                        &ssxi_env,
+                    )?
+                } else {
+                    let ssxi_driver = build_dir.path().join("compile_builtin_ssxi.ss");
+                    let driver_src = format!(
+                        "(import :gerbil/compiler/ir-ssxi)\n(ir-compile-builtin-ssxi {} {})\n",
+                        scheme_string_literal(
+                            &cwd.join("src/gerbil/builtin.ssxi.ss").display().to_string()
+                        ),
+                        scheme_string_literal(&ssxi_out_path.display().to_string()),
+                    );
+                    fs::write(&ssxi_driver, driver_src)
+                        .map_err(|e| err(format!("failed writing builtin.ssxi driver: {e}")))?;
+                    let ssxi_argv = vec![gxi_bin.clone(), ssxi_driver.display().to_string()];
+                    run_with_sut_env(
+                        &ssxi_argv,
+                        cwd,
+                        remaining_budget(started, timeout),
+                        build_dir.path(),
+                        &sut_prefix,
+                        &overlay_env,
+                    )?
+                };
                 if ssxi_out.timed_out || ssxi_out.exit_code != Some(0) {
                     return Ok(ssxi_out);
                 }
