@@ -5,15 +5,15 @@
 ;;; Pure review preparation over explicitly supplied facts; no graph execution
 ;;; or authority authentication. A ready packet is never a compliance decision.
 (import (only-in :clan/poo/object .o .ref .slot?)
-        :poo-flow/lambda-aitia/modules/sdlc/types
-        :poo-flow/lambda-aitia/modules/sdlc/objects
-        :poo-flow/lambda-aitia/modules/sdlc/funs
+        "types.ss"
+        "objects.ss"
+        "func.ss"
         :std/list/list)
 (export sdlc-project sdlc-obligation sdlc-evidence sdlc-tailoring-request
         sdlc-review)
 
-(def (same? left right slots)
-  (every (lambda (slot) (equal? (.ref left slot) (.ref right slot))) slots))
+(def (same? left right (slots :~ list?)) => :boolean
+  (if (every (lambda (slot) (equal? (.ref left slot) (.ref right slot))) slots) #t #f))
 (def (sdlc-review profile project obligation evidence requests)
   (unless (and (sdlc-profile? profile) (sdlc-project? project)
                (sdlc-obligation? obligation)

@@ -2,6 +2,8 @@
 ;;;
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Native contributor package identity.  Importing the package does not run
+;;; Independent AITIA package identity. Importing the package does not run
 ;;; verification, authorize release, or execute an effect.
-(package: poo-flow/lambda-aitia)
+(package: lambda-aitia
+ depend: ("github.com/tao3k/agentic-ai-lab@b3ef329f051b5003ca3710f03f1ee9ae7313c2ea"
+          "github.com/hardenedlinux/deterministic-engineering@ea1a5e4ec9321a47084f6eb31d58e85c8bff9d6f"))

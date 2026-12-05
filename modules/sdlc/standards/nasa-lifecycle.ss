@@ -3,16 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure lifecycle decisions consume receipts from an explicit trusted boundary.
-(import (only-in :clan/poo/object .o .ref .slot? object?)
-        :poo-flow/src/module-system/contribution/model
-        :poo-flow/src/module-system/contribution/verification
-        :poo-flow/lambda-aitia/modules/sdlc/types
-        (only-in :poo-flow/lambda-aitia/modules/sdlc/standards/nasa-policy
+(import (only-in :clan/poo/type validate)
+        (only-in :clan/poo/object .get .o .ref .slot? object?)
+        :tao3k/yuanxu/contribution/verification
+        :lambda-aitia/modules/sdlc/types
+        (only-in "nasa-policy.ss"
                  nasa-stage-policy
                  nasa-baseline-policy)
-        :poo-flow/lambda-aitia/modules/sdlc/standards/nasa-7150-2d-catalog
-        :poo-flow/lambda-aitia/modules/sdlc/standards/nasa-review
-        :poo-flow/lambda-aitia/modules/sdlc/standards/nasa-structured
+        (only-in "nasa-7150-2d-profile.ss" Nasa7150_2D)
+        "nasa-review.ss"
+        "nasa-structured.ss"
         :std/list/list)
 (export nasa-stage-policy nasa-baseline-policy nasa-context-request nasa-evidence-request
         nasa-verifiable-evidence nasa-verification-adapter nasa-stage-gate nasa-inventory-request
@@ -24,19 +24,20 @@
     auto-generated-code? nasa-class-d-payload? communications-capable?
     flight-qualification-tools? loaded-behavior-inputs? embedded-reused-component?
     joint-audit? health-medical?))
-(def (slots value names) (map (lambda (name) (.ref value name)) names))
-(def (bound? value project)
-  (equal? (slots value '(subject revision scope)) (slots project '(subject revision scope))))
-(def (sha256? value)
-  (and (string? value) (= (string-length value) 64)
-       (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value))))
+(def (slots value (names :~ list?)) => :list (map (lambda (name) (.ref value name)) names))
+(def (bound? value project) => :boolean
+  (if (equal? (slots value '(subject revision scope)) (slots project '(subject revision scope))) #t #f))
+(def (sha256? value) => :boolean
+  (if (and (string? value) (= (string-length value) 64)
+           (every (lambda (c) (or (char<=? #\0 c #\9) (char<=? #\a c #\f))) (string->list value)))
+    #t #f))
 (def (nasa-verifiable-evidence evidence digest-value)
   (unless (and (sdlc-criterion-evidence? evidence) (sha256? digest-value))
     (error "verifiable NASA evidence requires a SHA-256 artifact digest"))
   (.o (:: @ evidence) artifact-digest: digest-value))
-(def (request project purpose-value facts-value)
-  (poo-flow-check-model SdlcVerificationRequest
-    (.o (:: @ (poo-flow-model-prototype SdlcVerificationRequest))
+(def (request project (purpose-value : :symbol) facts-value)
+  (validate SdlcVerificationRequest
+    (.o (:: @ (.ref SdlcVerificationRequest 'proto))
         subject: (.ref project 'subject) revision: (.ref project 'revision) scope: (.ref project 'scope)
         purpose: purpose-value facts: facts-value)))
 (def (nasa-context-request project class-value context-value)
@@ -88,19 +89,19 @@
       (lambda (port)
         (write (list 'nasa-verification (.ref value 'purpose)
                      (slots value '(subject revision scope)) payload
-                     (slots nasa-catalog-source-digests '(chapter2 chapter3 chapter4 chapter5 chapter6 appendix-c))) port)))))
-(def (nasa-verification-adapter id operation)
-  (poo-flow-verification-adapter id operation request-snapshot))
-(def (verified? admission value)
-  (poo-flow-verification-admission-valid? admission value))
+                     (slots (.get Nasa7150_2D source-digests) '(chapter2 chapter3 chapter4 chapter5 chapter6 appendix-c))) port)))))
+(def (nasa-verification-adapter (id : :string) (operation : :procedure))
+  (yuanxu-verification-adapter id operation request-snapshot))
+(def (verified? admission value) => :boolean
+  (if (yuanxu-verification-admission-valid? admission value) #t #f))
 (def (nasa-stage-gate policy project class-value context evidence adapter receipts now
                          tailorings: (tailoring-values '()) inventories: (inventory-values '()))
   (unless (and (sdlc-stage-policy? policy) (list? receipts) (list? tailoring-values)
                (list? inventory-values)
                (every (lambda (i) (or (sdlc-trace-inventory? i) (sdlc-safety-inventory? i))) inventory-values)
                (exact-integer? now) (>= now 0)) (error "invalid stage gate inputs"))
-  (let* ((report ((if (eq? (.ref policy 'assessment-scope) 'institution) nasa-assess-institution nasa-assess-project) class-value project context evidence))
-         (admission (poo-flow-verification-admission adapter receipts now))
+  (let* ((report ((if (eq? (.ref policy 'assessment-scope) 'institution) nasa-assess-institution nasa-assess-project) class-value project context evidence requirements: (.ref policy 'requirements)))
+         (admission (yuanxu-verification-admission adapter receipts now))
          (selected (map (lambda (id)
                           (or (find (lambda (r) (equal? (.ref r 'requirement) id)) (.ref report 'requirements))
                               (error "unknown stage requirement" id))) (.ref policy 'requirements)))
@@ -178,9 +179,9 @@
         structured-reviews: structured-values
         reported-failures: failed
         admitted?: (eq? status-value 'stage-admitted) release-authorized?: #f)))
-(def (make-state project stage-value)
-  (poo-flow-check-model SdlcLifecycleState
-    (.o (:: @ (poo-flow-model-prototype SdlcLifecycleState))
+(def (make-state project (stage-value : :string))
+  (validate SdlcLifecycleState
+    (.o (:: @ (.ref SdlcLifecycleState 'proto))
         subject: (.ref project 'subject) revision: (.ref project 'revision) scope: (.ref project 'scope)
         stage: stage-value)))
 (def (nasa-lifecycle-start project)
