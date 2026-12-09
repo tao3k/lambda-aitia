@@ -4,11 +4,11 @@
 
 ;;; -*- Gerbil -*-
 ;;; Delivery and NASA Profile composition for the GitHub scenario.
-(import (only-in :clan/poo/object .get)
+(import (only-in :clan/poo/object .get .ref)
         (only-in :clan/poo/mop .new)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/scenario Scenario)
-        (only-in :tao3k/yuanxu/profile-composition/profile-bundle profiles compose)
-        (only-in :tao3k/yuanxu/profile-composition/selection-syntax use-module))
+        (only-in :tao3k/yuanxu/profile-composition/profile-bundle
+                 profiles compose yuanxu-select-module-profiles))
 (export make-github-gitops-scenario)
 
 (def (make-github-gitops-scenario delivery nasa)
@@ -16,5 +16,9 @@
   (def nasa-module (.get nasa profile-module))
   (.new Scenario name: 'github-gitops-sdlc
         config: (compose profiles
-                  (use-module delivery-module actions dev staging production)
-                  (use-module nasa-module npr-7150.2))))
+                  (yuanxu-select-module-profiles
+                    delivery-module (.ref delivery-module 'identity)
+                    '(actions dev staging production))
+                  (yuanxu-select-module-profiles
+                    nasa-module (.ref nasa-module 'identity)
+                    '(npr-7150.2)))))

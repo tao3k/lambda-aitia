@@ -4,6 +4,11 @@
 
 ;;; Independent AITIA package identity. Importing the package does not run
 ;;; verification, authorize release, or execute an effect.
+;;;
+;;; Single-root dependency chain (never duplicate transitive pins here):
+;;;   gerbil-poo -> gebril-yuanxu -> {gerbil-parser -> orgize, gerbil-ascent}
+;;;     -> agentic-ai-lab -> deterministic-engineering -> lambda-aitia
+;;; Update chain order: bump agentic-ai-lab in deterministic-engineering first,
+;;; push deterministic-engineering, then bump the single DE pin below.
 (package: lambda-aitia
- depend: ("github.com/tao3k/agentic-ai-lab@b3ef329f051b5003ca3710f03f1ee9ae7313c2ea"
-          "github.com/hardenedlinux/deterministic-engineering@ea1a5e4ec9321a47084f6eb31d58e85c8bff9d6f"))
+ depend: ("github.com/hardenedlinux/deterministic-engineering@34ef10f711e5c3a7056603455e9ac389266c1dbe"))

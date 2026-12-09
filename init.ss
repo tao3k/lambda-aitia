@@ -3,8 +3,9 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Product-owned selection. More Modules join here as their consumer migration closes.
-(import :tao3k/yuanxu/module-system/selection/init-syntax)
+(import (only-in :tao3k/yuanxu/lang yuanxu!))
 (yuanxu!
+  :test-independent-dirs ("fixtures" "harness" "integration" "library" "support")
   :build-roots ("bindings/operations" "rust/scheme/program")
   :load-modules "./modules" mode: explicit :test-dir "./t"
   (assurance)

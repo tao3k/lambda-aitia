@@ -3,11 +3,12 @@
 
 (import (only-in :clan/poo/object .o .get .ref object?)
         (only-in :tao3k/yuanxu/graph/types yuanxu-graph-id yuanxu-graph-nodes yuanxu-graph-node-id)
-        (only-in :tao3k/agentic-ai-lab/modules/query/config AgenticAILabQueryModule.)
         (only-in :tao3k/agentic-ai-lab/modules/query/objects
+                 AgenticAILabQueryModule.
                  AgenticAILabQuery. AgenticAILabSchemeGqlQueryLanguage.
                  AgenticAILabGqlQueryProgram. GraphSyntaxNode. GraphSyntaxStep. GraphSyntaxPath.
-                 GraphSyntaxEquals. GraphSyntaxLiteral. GraphSyntaxProperty. GraphSyntaxProjection.
+                 GraphSyntaxEquals. GraphSyntaxLiteral. GraphSyntaxProperty. GraphSyntaxProjection.)
+        (only-in :tao3k/agentic-ai-lab/modules/query/func
                  agentic-ai-lab-query-element-space agentic-ai-lab-query-result-contract))
 (export gitops-review-query)
 

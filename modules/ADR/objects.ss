@@ -5,7 +5,8 @@
 
 (import (only-in :clan/poo/object .o)
         (only-in :tao3k/agentic-ai-lab/modules/governance/objects
-                 AgenticAILabGovernanceProfile.
+                 AgenticAILabGovernanceProfile.)
+        (only-in :tao3k/agentic-ai-lab/modules/governance/func
                  agentic-ai-lab-governance-source)
         "types.ss")
 
